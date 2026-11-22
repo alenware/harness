@@ -1,0 +1,103 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  UV_LOCKED: "1"
+  FORCE_COLOR: "1"
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+
+  typecheck:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync
+      - run: uv run mypy
+
+  test:
+    name: test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync
+      - run: uv run pytest -m "not docker"
+
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      HARNESS_IMAGE: harness-gates:ci
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync
+
+      # From phase 2 on: build the gates image and make docker-marked tests mandatory.
+      - name: Build gates image
+        if: hashFiles('docker/Dockerfile') != ''
+        run: |
+          docker build -t "$HARNESS_IMAGE" docker
+          echo "HARNESS_REQUIRE_DOCKER=1" >> "$GITHUB_ENV"
+
+      # The coverage threshold lives here, in a guarded file, on purpose.
+      - name: All tests with coverage
+        run: uv run pytest --cov --cov-report=term-missing --cov-fail-under=85
+
+      # From phase 4 on: every task must be valid.
+      - name: Validate tasks
+        if: hashFiles('tasks/*/task.toml') != ''
+        run: uv run harness tasks validate --all --runner docker
+
+  ci-ok:
+    if: always()
+    needs: [lint, typecheck, test, integration]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require every job to have succeeded
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "results: $RESULTS"
+          for r in $RESULTS; do
+            if [ "$r" != "success" ]; then
+              echo "::error::a required job ended as '$r'"
+              exit 1
+            fi
+          done

@@ -1,0 +1,45 @@
+name: guard
+
+# Runs from the base branch (pull_request_target), so a pull request cannot
+# change this check. It never checks out or runs code from the pull request:
+# it only reads the list of changed files through the API.
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+
+permissions:
+  pull-requests: read
+
+concurrency:
+  group: guard-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Guarded files need the human-approved label
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          APPROVED: ${{ contains(github.event.pull_request.labels.*.name, 'human-approved') }}
+        run: |
+          pattern='^(\.github/|AGENTS\.md$|CLAUDE\.md$|GEMINI\.md$|ruff\.toml$|mypy\.ini$|src/harness/contracts\.py$|docs/phases/[0-9][0-9]-[^/]*\.md$)'
+          files=$(gh api --paginate "repos/$REPO/pulls/$PR/files" \
+            --jq '.[] | .filename, (.previous_filename // empty)')
+          guarded=$(printf '%s\n' "$files" | grep -E "$pattern" || true)
+          if [ -z "$guarded" ]; then
+            echo "No guarded file changed."
+            exit 0
+          fi
+          echo "Guarded files changed:"
+          printf '%s\n' "$guarded"
+          if [ "$APPROVED" = "true" ]; then
+            echo "Label human-approved is present."
+            exit 0
+          fi
+          echo "::error::This pull request changes guarded files. A human must add the label 'human-approved'. See docs/CI.md."
+          exit 1

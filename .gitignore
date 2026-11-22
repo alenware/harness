@@ -1,0 +1,28 @@
+__pycache__/
+*.py[cod]
+.venv/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+.coverage
+coverage.xml
+htmlcov/
+dist/
+build/
+*.egg-info/
+
+# harness outputs
+runs/
+.harness/
+
+# secrets and local settings
+.env
+.env.*
+!.env.example
+.claude/settings.local.json
+
+# editors and OS
+.idea/
+.vscode/
+Thumbs.db
+.DS_Store
