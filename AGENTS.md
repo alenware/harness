@@ -110,5 +110,3 @@ that the human decides.
 - Code and docs in English. Short functions, plain names, comments only for why.
 - Windows and Linux both matter: no shell strings, pass commands as lists; no
   hard-coded `/` paths outside containers.
-
-<!-- guard test -->
