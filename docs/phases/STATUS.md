@@ -29,5 +29,7 @@ the code does not say.
   a missing image stops the run instead of skipping tests.
 - CI already has the `integration` job. It builds `docker/Dockerfile` and runs
   `harness tasks validate --all` as soon as those exist, so no phase needs to edit `.github/`.
+- Branch protection on `main` is active since 2026-11-22: required checks `ci-ok` and
+  `guard`, linear history, rules apply to administrators. See docs/CI.md.
 - The repository was reviewed by no second model yet. Phase 1's builder should
   report anything in `contracts.py` that does not fit, before building on it.
