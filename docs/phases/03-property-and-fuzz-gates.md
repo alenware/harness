@@ -16,8 +16,11 @@ Phases 1 and 2.
 src/harness/gates/properties.py
 src/harness/gates/fuzz.py
 src/harness/gates/pipeline.py       (two registry entries only)
+src/harness/gates/__init__.py       (re-export PropertiesGate and FuzzGate)
 src/harness/cli.py                  (`--runner docker` for `gate`, if phase 2 left it)
 tests/gates/test_properties_gate.py  tests/gates/test_fuzz_gate.py
+tests/gates/test_pipeline.py        (update unregistered-gate assertion)
+tests/gates/test_gate_cli.py        (update for registered gates and --runner docker)
 tests/fixtures/tasks/02-truncate/**
 docs/phases/STATUS.md
 ```
