@@ -6,9 +6,11 @@ import contextlib
 import os
 import shutil
 import subprocess
+import threading
 import time
 import uuid
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
 
 from harness.contracts import CommandResult
@@ -20,12 +22,26 @@ CONTAINER_WORKSPACE = "/workspace"
 CONTAINER_UID = 1000
 CONTAINER_GID = 1000
 
-_CLEANUP_TIMEOUT_S = 10.0
 _CLEANUP_BUDGET_S = 10.0
-_KILL_STEP_CAP_S = 3.0
+_ACL_SETUP_BUDGET_S = 3.0
+_ACL_RESTORE_RESERVE_S = 2.0
+_ACL_STEP_CAP_S = 2.0
+_KILL_STEP_CAP_S = 2.0
 _DRAIN_STEP_CAP_S = 2.0
 _WAIT_STEP_CAP_S = 1.0
-_RM_STEP_CAP_S = 3.0
+_RM_STEP_CAP_S = 2.0
+
+
+@dataclass
+class _AclGrantState:
+    saved_acl: str
+    refcount: int = 1
+
+
+# Coordinates overlapping runs on the same directory within a single Python process only
+# (does not coordinate across separate OS processes).
+_ACL_LOCK = threading.Lock()
+_ACTIVE_ACL_GRANTS: dict[Path, _AclGrantState] = {}
 
 
 class SandboxError(RuntimeError):
@@ -188,8 +204,24 @@ def _owner(directory: Path) -> int:
     return directory.stat().st_uid
 
 
-def _acl_tool(argv: Sequence[str], stdin: str | None = None) -> str | None:
+def _remaining_budget(deadline: float, cap_s: float) -> float:
+    return min(cap_s, max(0.0, deadline - time.monotonic()))
+
+
+def _append_harness_note(stderr_bytes: bytes, note: str) -> bytes:
+    prefix = b"\n" if stderr_bytes and not stderr_bytes.endswith(b"\n") else b""
+    return stderr_bytes + prefix + note.encode("utf-8") + b"\n"
+
+
+def _acl_tool(
+    argv: Sequence[str],
+    stdin: str | None = None,
+    *,
+    timeout: float = _ACL_STEP_CAP_S,
+) -> str | None:
     """Run ``getfacl``/``setfacl``; return stdout, or None if it is missing or fails."""
+    if timeout <= 0:
+        return None
     exe = shutil.which(argv[0])
     if exe is None:
         return None
@@ -199,7 +231,7 @@ def _acl_tool(argv: Sequence[str], stdin: str | None = None) -> str | None:
             input=stdin,
             capture_output=True,
             text=True,
-            timeout=_CLEANUP_TIMEOUT_S,
+            timeout=timeout,
             check=False,
         )
     except (OSError, subprocess.TimeoutExpired):
@@ -213,67 +245,119 @@ def _acl_entries(host_uid: int) -> str:
     return f"u:{CONTAINER_UID}:rwx,d:u:{CONTAINER_UID}:rwx,d:u:{host_uid}:rwx"
 
 
+def _acquire_dir_acl(directory: Path, host_uid: int, *, deadline: float) -> Path | None:
+    """Grant uid 1000 write access to ``directory`` with in-process refcounting.
+
+    Returns the resolved directory key if a reference was acquired, or ``None`` when
+    the host user does not own ``directory``.
+    """
+    key = directory.resolve()
+    with _ACL_LOCK:
+        existing = _ACTIVE_ACL_GRANTS.get(key)
+        if existing is not None:
+            existing.refcount += 1
+            return key
+
+        try:
+            owner = _owner(directory)
+        except OSError as exc:
+            raise SandboxError(f"Cannot read the owner of {directory}: {exc}") from exc
+        if owner != host_uid:
+            return None
+
+        # No o+rwx fallback: it would open the workspace to every local user, and the host
+        # still could not delete directories the container creates.
+        get_timeout = _remaining_budget(deadline, _ACL_STEP_CAP_S)
+        saved = _acl_tool(["getfacl", "--absolute-names", str(directory)], timeout=get_timeout)
+        set_timeout = _remaining_budget(deadline, _ACL_STEP_CAP_S)
+        if (
+            saved is None
+            or _acl_tool(
+                ["setfacl", "-m", _acl_entries(host_uid), str(directory)],
+                timeout=set_timeout,
+            )
+            is None
+        ):
+            raise SandboxError(
+                f"Cannot give the container user (uid {CONTAINER_UID}) write access to "
+                f"{directory}. On a Linux host whose uid is not {CONTAINER_UID}, the Docker "
+                "runner needs POSIX ACLs: install the `acl` package (getfacl, setfacl) on a "
+                "filesystem that supports them."
+            )
+        _ACTIVE_ACL_GRANTS[key] = _AclGrantState(saved_acl=saved, refcount=1)
+        return key
+
+
+def _release_dir_acl(key: Path, *, deadline: float) -> str | None:
+    """Decrement the in-process refcount for ``key`` and restore its ACL when the last run exits."""
+    with _ACL_LOCK:
+        state = _ACTIVE_ACL_GRANTS.get(key)
+        if state is None:
+            return None
+        state.refcount -= 1
+        if state.refcount > 0:
+            return None
+        _ACTIVE_ACL_GRANTS.pop(key)
+        if not key.exists():
+            return None
+        timeout = _remaining_budget(deadline, _ACL_STEP_CAP_S)
+        if timeout <= 0:
+            return f"[harness] cleanup deadline exceeded before restoring ACL on {key}"
+        restored = _acl_tool(
+            ["setfacl", "--restore=-"],
+            stdin=state.saved_acl,
+            timeout=timeout,
+        )
+        if restored is None:
+            if not key.exists():
+                return None
+            return f"[harness] failed to restore ACL on {key}"
+        return None
+
+
 @contextlib.contextmanager
-def _container_write_access(workspace: Path, cwd: str) -> Iterator[None]:
+def _container_write_access(
+    workspace: Path,
+    cwd: str,
+    *,
+    setup_deadline: float | None = None,
+    restore_deadline: float | None = None,
+    errors: list[str] | None = None,
+) -> Iterator[bool]:
     """Let container uid 1000 write into the mount for the duration of one run.
 
     Only needed on POSIX hosts whose uid is not 1000 (for example GitHub Actions,
     uid 1001). Adds POSIX ACL entries that name uid 1000 and the host uid only, and
-    restores the directory's original ACL when the run ends. Directories the host
-    user does not own are left alone.
+    restores the directory's original ACL when the last overlapping run ends.
+    Per-directory reference counting covers overlapping runs within one process only
+    (not across separate OS processes). Directories the host user does not own are
+    left alone.
     """
     geteuid = getattr(os, "geteuid", None)
     if not callable(geteuid) or geteuid() == CONTAINER_UID:
-        yield
+        yield False
         return
     host_uid = int(geteuid())
-    restores: list[Callable[[], None]] = []
+    effective_setup_deadline = (
+        setup_deadline if setup_deadline is not None else time.monotonic() + _ACL_SETUP_BUDGET_S
+    )
+    acquired: list[Path] = []
     try:
         for directory in _mount_dirs(workspace, cwd):
-            restores.append(_grant_dir(directory, host_uid))
-        yield
+            key = _acquire_dir_acl(directory, host_uid, deadline=effective_setup_deadline)
+            if key is not None:
+                acquired.append(key)
+        yield bool(acquired)
     finally:
-        for restore in reversed(restores):
-            restore()
-
-
-def _grant_dir(directory: Path, host_uid: int) -> Callable[[], None]:
-    """Grant uid 1000 write access to ``directory``; return a function that undoes it."""
-    try:
-        owner = _owner(directory)
-    except OSError as exc:
-        raise SandboxError(f"Cannot read the owner of {directory}: {exc}") from exc
-    if owner != host_uid:
-        return _noop
-
-    # No o+rwx fallback: it would open the workspace to every local user, and the host
-    # still could not delete directories the container creates.
-    saved = _acl_tool(["getfacl", "--absolute-names", str(directory)])
-    if (
-        saved is None
-        or _acl_tool(["setfacl", "-m", _acl_entries(host_uid), str(directory)]) is None
-    ):
-        raise SandboxError(
-            f"Cannot give the container user (uid {CONTAINER_UID}) write access to {directory}. "
-            f"On a Linux host whose uid is not {CONTAINER_UID}, the Docker runner needs "
-            "POSIX ACLs: install the `acl` package (getfacl, setfacl) on a filesystem "
-            "that supports them."
+        effective_restore_deadline = (
+            restore_deadline
+            if restore_deadline is not None
+            else time.monotonic() + _ACL_RESTORE_RESERVE_S
         )
-
-    def restore_acl() -> None:
-        # Puts back the exact ACL saved above. If the command deleted the directory,
-        # this fails and there is nothing left to undo.
-        _acl_tool(["setfacl", "--restore=-"], stdin=saved)
-
-    return restore_acl
-
-
-def _noop() -> None:
-    return None
-
-
-def _remaining_budget(deadline: float, cap_s: float) -> float:
-    return min(cap_s, max(0.0, deadline - time.monotonic()))
+        for key in reversed(acquired):
+            err = _release_dir_acl(key, deadline=effective_restore_deadline)
+            if err is not None and errors is not None:
+                errors.append(err)
 
 
 def _kill_container(container_name: str, *, deadline: float) -> None:
@@ -321,24 +405,29 @@ def _kill_and_remove_container(
     container_name: str,
     *,
     deadline: float,
-) -> tuple[bytes, bytes, str | None]:
-    """Kill and remove a timed-out container and reap ``proc`` under one shared deadline."""
+) -> tuple[bytes | None, bytes | None, str | None]:
+    """Kill and remove a timed-out container and reap ``proc`` under one shared deadline.
+
+    Returns ``(stdout, stderr, cleanup_error)``. When the post-kill ``proc.communicate()``
+    succeeds, ``stdout`` and ``stderr`` hold the full buffered outputs (replacing
+    ``TimeoutExpired.stdout`` / ``stderr``). When draining times out or has no remaining
+    budget, both are ``None`` so the caller keeps the pre-timeout partial output.
+    """
     _kill_container(container_name, deadline=deadline)
 
-    tail_out = b""
-    tail_err = b""
+    full_out: bytes | None = None
+    full_err: bytes | None = None
     drain_timeout = _remaining_budget(deadline, _DRAIN_STEP_CAP_S)
-    drained = False
     if drain_timeout > 0:
         try:
             out_chunk, err_chunk = proc.communicate(timeout=drain_timeout)
-            tail_out = out_chunk or b""
-            tail_err = err_chunk or b""
-            drained = True
+            full_out = out_chunk or b""
+            full_err = err_chunk or b""
         except subprocess.TimeoutExpired:
-            drained = False
+            full_out = None
+            full_err = None
 
-    if not drained:
+    if full_out is None:
         proc.kill()
         wait_timeout = _remaining_budget(deadline, _WAIT_STEP_CAP_S)
         if wait_timeout > 0:
@@ -350,7 +439,7 @@ def _kill_and_remove_container(
             proc.stderr.close()
 
     cleanup_error = _remove_container(container_name, deadline=deadline)
-    return tail_out, tail_err, cleanup_error
+    return full_out, full_err, cleanup_error
 
 
 class DockerRunner:
@@ -450,17 +539,50 @@ class DockerRunner:
             container_name=container_name,
         )
         self._ensure_ready()
-        with _container_write_access(self._workspace, cwd):
-            return self._run_container(cmd, docker_argv, container_name, timeout_s)
+
+        start = time.monotonic()
+        overall_deadline = start + timeout_s + _CLEANUP_BUDGET_S
+        setup_deadline = min(overall_deadline, start + _ACL_SETUP_BUDGET_S)
+        restore_errors: list[str] = []
+
+        with _container_write_access(
+            self._workspace,
+            cwd,
+            setup_deadline=setup_deadline,
+            restore_deadline=overall_deadline,
+            errors=restore_errors,
+        ) as has_acl_grant:
+            docker_deadline = (
+                overall_deadline - _ACL_RESTORE_RESERVE_S if has_acl_grant else overall_deadline
+            )
+            exit_code, stdout_bytes, stderr_bytes, timed_out = self._run_container(
+                docker_argv,
+                container_name,
+                timeout_s=timeout_s,
+                cleanup_deadline=docker_deadline,
+            )
+
+        for err in restore_errors:
+            stderr_bytes = _append_harness_note(stderr_bytes, err)
+
+        duration_s = time.monotonic() - start
+        return CommandResult(
+            argv=cmd,
+            exit_code=exit_code,
+            stdout=_decode_and_cap(stdout_bytes),
+            stderr=_decode_and_cap(stderr_bytes),
+            duration_s=duration_s,
+            timed_out=timed_out,
+        )
 
     def _run_container(
         self,
-        cmd: tuple[str, ...],
         docker_argv: list[str],
         container_name: str,
+        *,
         timeout_s: float,
-    ) -> CommandResult:
-        start = time.monotonic()
+        cleanup_deadline: float,
+    ) -> tuple[int, bytes, bytes, bool]:
         try:
             proc = subprocess.Popen(
                 docker_argv,
@@ -473,37 +595,27 @@ class DockerRunner:
             ) from exc
 
         timed_out = False
-        stdout_bytes: bytes | None = b""
-        stderr_bytes: bytes | None = b""
+        stdout_bytes = b""
+        stderr_bytes = b""
         try:
-            stdout_bytes, stderr_bytes = proc.communicate(timeout=timeout_s)
+            out_chunk, err_chunk = proc.communicate(timeout=timeout_s)
+            stdout_bytes = out_chunk or b""
+            stderr_bytes = err_chunk or b""
         except subprocess.TimeoutExpired as exc:
             timed_out = True
             stdout_bytes = exc.stdout if isinstance(exc.stdout, bytes) else b""
             stderr_bytes = exc.stderr if isinstance(exc.stderr, bytes) else b""
-            cleanup_deadline = time.monotonic() + _CLEANUP_BUDGET_S
-            tail_out, tail_err, cleanup_error = _kill_and_remove_container(
+            full_out, full_err, cleanup_error = _kill_and_remove_container(
                 proc,
                 container_name,
                 deadline=cleanup_deadline,
             )
-            if tail_out:
-                stdout_bytes = (stdout_bytes or b"") + tail_out
-            if tail_err:
-                stderr_bytes = (stderr_bytes or b"") + tail_err
+            if full_out is not None:
+                stdout_bytes = full_out
+            if full_err is not None:
+                stderr_bytes = full_err
             if cleanup_error:
-                prefix = b"\n" if stderr_bytes and not stderr_bytes.endswith(b"\n") else b""
-                stderr_bytes = (
-                    (stderr_bytes or b"") + prefix + cleanup_error.encode("utf-8") + b"\n"
-                )
+                stderr_bytes = _append_harness_note(stderr_bytes, cleanup_error)
 
-        duration_s = time.monotonic() - start
         exit_code = -1 if timed_out else (proc.returncode if proc.returncode is not None else -1)
-        return CommandResult(
-            argv=cmd,
-            exit_code=exit_code,
-            stdout=_decode_and_cap(stdout_bytes),
-            stderr=_decode_and_cap(stderr_bytes),
-            duration_s=duration_s,
-            timed_out=timed_out,
-        )
+        return exit_code, stdout_bytes, stderr_bytes, timed_out
