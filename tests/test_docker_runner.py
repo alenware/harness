@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import os
 import shutil
 import subprocess
@@ -194,6 +195,9 @@ def test_sandbox_error_when_docker_or_image_missing(
     assert "missing:img" in str(exc_info.value)
 
     monkeypatch.setattr(docker_mod, "image_exists", lambda _name: True)
+    monkeypatch.setattr(
+        docker_mod, "_container_write_access", lambda _ws, _cwd: contextlib.nullcontext()
+    )
 
     def raise_oserror(*_a: object, **_kw: object) -> object:
         raise OSError("cannot exec docker")
@@ -207,6 +211,9 @@ def test_timeout_cleanup_calls_kill_and_rm(tmp_path: Path, monkeypatch: pytest.M
     runner = DockerRunner(tmp_path, image="img:1")
     monkeypatch.setattr(docker_mod, "docker_available", lambda: True)
     monkeypatch.setattr(docker_mod, "image_exists", lambda _name: True)
+    monkeypatch.setattr(
+        docker_mod, "_container_write_access", lambda _ws, _cwd: contextlib.nullcontext()
+    )
 
     cleanup_cmds: list[list[str]] = []
 
@@ -255,6 +262,9 @@ def test_timeout_cleanup_bounded_under_stalled_daemon(
     runner = DockerRunner(tmp_path, image="img:1")
     monkeypatch.setattr(docker_mod, "docker_available", lambda: True)
     monkeypatch.setattr(docker_mod, "image_exists", lambda _name: True)
+    monkeypatch.setattr(
+        docker_mod, "_container_write_access", lambda _ws, _cwd: contextlib.nullcontext()
+    )
 
     clock = 100.0
 
@@ -311,6 +321,9 @@ def test_timeout_cleanup_reports_rm_failure_and_ignores_already_gone(
     runner = DockerRunner(tmp_path, image="img:1")
     monkeypatch.setattr(docker_mod, "docker_available", lambda: True)
     monkeypatch.setattr(docker_mod, "image_exists", lambda _name: True)
+    monkeypatch.setattr(
+        docker_mod, "_container_write_access", lambda _ws, _cwd: contextlib.nullcontext()
+    )
 
     class TimeoutThenDrainProc:
         def __init__(self) -> None:
