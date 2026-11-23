@@ -142,7 +142,7 @@ def test_load_task_missing_id(tmp_path: Path) -> None:
         load_task(task_dir)
     msg = str(exc.value)
     assert "task.toml" in msg
-    assert "id" in msg
+    assert "key 'id'" in msg
 
 
 def test_load_task_empty_id(tmp_path: Path) -> None:
@@ -152,7 +152,7 @@ def test_load_task_empty_id(tmp_path: Path) -> None:
         load_task(task_dir)
     msg = str(exc.value)
     assert "task.toml" in msg
-    assert "id" in msg
+    assert "key 'id'" in msg
 
 
 def test_load_task_id_mismatch(tmp_path: Path) -> None:
@@ -161,7 +161,7 @@ def test_load_task_id_mismatch(tmp_path: Path) -> None:
         load_task(task_dir)
     msg = str(exc.value)
     assert "task.toml" in msg
-    assert "id" in msg
+    assert "key 'id'" in msg
 
 
 @pytest.mark.parametrize(
@@ -182,11 +182,18 @@ def test_load_task_id_mismatch(tmp_path: Path) -> None:
             'id = "01-sample"\n[gates.properties]\nmax_examples = true\n',
             "gates.properties.max_examples",
         ),
+        ('id = "01-sample"\n[gates.properties]\nseed = "zero"\n', "gates.properties.seed"),
+        ('id = "01-sample"\n[gates.fuzz]\nruns = "many"\n', "gates.fuzz.runs"),
+        ('id = "01-sample"\n[gates.fuzz]\nruns = true\n', "gates.fuzz.runs"),
         ('id = "01-sample"\n[gates.fuzz]\nmax_seconds = true\n', "gates.fuzz.max_seconds"),
         ('id = "01-sample"\n[gates.fuzz]\nmax_seconds = "30s"\n', "gates.fuzz.max_seconds"),
+        ('id = "01-sample"\n[gates.fuzz]\nseed = 1.5\n', "gates.fuzz.seed"),
         ('id = "01-sample"\n[planted]\nfails_at = 1\n', "planted.fails_at"),
         ('id = "01-sample"\n[limits]\nmax_steps = 1.5\n', "limits.max_steps"),
+        ('id = "01-sample"\n[limits]\nmax_seconds = "10m"\n', "limits.max_seconds"),
         ('id = "01-sample"\n[limits]\nmax_cost_usd = "free"\n', "limits.max_cost_usd"),
+        ('id = "01-sample"\n[limits]\nmax_gate_rounds = "three"\n', "limits.max_gate_rounds"),
+        ('id = "01-sample"\n[limits]\nmax_gate_rounds = false\n', "limits.max_gate_rounds"),
     ],
 )
 def test_load_task_wrong_types(tmp_path: Path, toml_body: str, expected_key: str) -> None:
@@ -196,7 +203,7 @@ def test_load_task_wrong_types(tmp_path: Path, toml_body: str, expected_key: str
         load_task(task_dir)
     msg = str(exc.value)
     assert "task.toml" in msg
-    assert expected_key in msg
+    assert f"key '{expected_key}'" in msg
 
 
 def test_load_task_unknown_gate(tmp_path: Path) -> None:
@@ -209,8 +216,8 @@ def test_load_task_unknown_gate(tmp_path: Path) -> None:
         load_task(task_dir)
     msg = str(exc.value)
     assert "task.toml" in msg
-    assert "gates.order" in msg
-    assert "bogus" in msg
+    assert "'gates.order'" in msg
+    assert "'bogus'" in msg
 
 
 def test_load_task_planted_fails_at_not_in_order(tmp_path: Path) -> None:
@@ -223,4 +230,5 @@ def test_load_task_planted_fails_at_not_in_order(tmp_path: Path) -> None:
         load_task(task_dir)
     msg = str(exc.value)
     assert "task.toml" in msg
-    assert "planted.fails_at" in msg
+    assert "key 'planted.fails_at'" in msg
+    assert "'gates.order'" in msg

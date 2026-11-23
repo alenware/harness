@@ -147,20 +147,44 @@ def test_hidden_tests_timeout_and_other_exit_codes_are_error(tmp_path: Path) -> 
     assert err_res.feedback == ""
 
 
-def test_hidden_tests_feedback_caps_lines_and_chars(tmp_path: Path) -> None:
+def test_hidden_tests_feedback_caps_lines_and_chars_independently(tmp_path: Path) -> None:
     ctx, _ = _setup(tmp_path)
-    many_failed = "\n".join(
-        f"FAILED .harness/hidden_tests/test_big.py::test_{i} - {'x' * 200}" for i in range(30)
+
+    # Line cap binds on its own (30 short lines < 2 000 chars total).
+    many_short = "\n".join(
+        f"FAILED .harness/hidden_tests/test_big.py::test_{i} - bad" for i in range(30)
     )
-    stdout = f"=== short test summary info ===\n{many_failed}\n30 failed in 0.1s\n"
-    res = HiddenTestsGate().run(
+    short_stdout = f"=== short test summary info ===\n{many_short}\n30 failed in 0.1s\n"
+    line_res = HiddenTestsGate().run(
         GateContext(
             task=ctx.task,
             workspace=ctx.workspace,
-            runner=_ScriptedRunner(CommandResult(("python",), 1, stdout, "", 0.1)),
+            runner=_ScriptedRunner(CommandResult(("python",), 1, short_stdout, "", 0.1)),
         )
     )
-    assert res.status is Status.FAIL
-    assert len(res.feedback.splitlines()) <= 20
-    assert len(res.feedback) <= 2_000
-    assert ".harness/hidden_tests/" not in res.feedback
+    assert line_res.status is Status.FAIL
+    assert line_res.feedback
+    assert len(line_res.feedback.splitlines()) == 20
+    assert len(line_res.feedback) < 2_000
+    assert "FAILED test_big.py::test_0 - bad" in line_res.feedback
+    assert "FAILED test_big.py::test_20 - bad" not in line_res.feedback
+    assert ".harness/hidden_tests/" not in line_res.feedback
+
+    # Character cap binds on its own (5 long lines > 2 000 chars total).
+    few_long = "\n".join(
+        f"FAILED .harness/hidden_tests/test_big.py::test_{i} - {'x' * 500}" for i in range(5)
+    )
+    long_stdout = f"=== short test summary info ===\n{few_long}\n5 failed in 0.1s\n"
+    char_res = HiddenTestsGate().run(
+        GateContext(
+            task=ctx.task,
+            workspace=ctx.workspace,
+            runner=_ScriptedRunner(CommandResult(("python",), 1, long_stdout, "", 0.1)),
+        )
+    )
+    assert char_res.status is Status.FAIL
+    assert char_res.feedback
+    assert len(char_res.feedback) == 2_000
+    assert char_res.feedback.endswith("...")
+    assert len(char_res.feedback.splitlines()) <= 5
+    assert ".harness/hidden_tests/" not in char_res.feedback

@@ -14,13 +14,31 @@ from harness.runners.local import MAX_OUTPUT_CHARS, LocalRunner, cap_output
 
 def _is_pid_alive(pid: int) -> bool:
     if sys.platform == "win32":
-        proc = subprocess.run(
-            ["tasklist", "/FI", f"PID eq {pid}", "/NH"],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        return str(pid) in proc.stdout
+        import ctypes
+        from ctypes import wintypes
+
+        process_query_limited_info = 0x1000
+        still_active = 259
+        error_access_denied = 5
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        kernel32.OpenProcess.restype = wintypes.HANDLE
+        kernel32.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+        kernel32.GetExitCodeProcess.restype = wintypes.BOOL
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        kernel32.CloseHandle.restype = wintypes.BOOL
+
+        handle = kernel32.OpenProcess(process_query_limited_info, False, pid)
+        if not handle:
+            return ctypes.get_last_error() == error_access_denied
+        try:
+            exit_code = wintypes.DWORD()
+            if not kernel32.GetExitCodeProcess(handle, ctypes.byref(exit_code)):
+                raise OSError(ctypes.get_last_error(), f"GetExitCodeProcess failed for PID {pid}")
+            return int(exit_code.value) == still_active
+        finally:
+            kernel32.CloseHandle(handle)
     else:
         try:
             os.kill(pid, 0)
@@ -29,6 +47,17 @@ def _is_pid_alive(pid: int) -> bool:
         except PermissionError:
             return True
         return True
+
+
+def test_pid_liveness_helper_distinguishes_live_and_dead_processes() -> None:
+    assert _is_pid_alive(os.getpid()) is True
+    proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(10)"])
+    try:
+        assert _is_pid_alive(proc.pid) is True
+    finally:
+        proc.terminate()
+        proc.wait(timeout=5)
+    assert _is_pid_alive(proc.pid) is False
 
 
 def test_local_runner_satisfies_protocol(tmp_path: Path) -> None:

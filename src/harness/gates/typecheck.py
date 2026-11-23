@@ -43,8 +43,8 @@ class TypecheckGate:
         if not ctx.task.source_paths:
             return GateResult(
                 gate=self.name,
-                status=Status.PASS,
-                summary="no source paths configured",
+                status=Status.ERROR,
+                summary="no source_paths configured",
             )
 
         argv = ["python", "-m", "mypy", "--strict", *ctx.task.source_paths]

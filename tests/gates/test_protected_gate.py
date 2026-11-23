@@ -4,6 +4,8 @@ import shutil
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+import pytest
+
 from harness.contracts import CommandResult, GateContext, Status
 from harness.gates.protected import ProtectedGate
 from harness.tasks import load_task
@@ -76,3 +78,52 @@ def test_protected_gate_missing_workspace_is_error(tmp_path: Path) -> None:
     shutil.rmtree(ctx.workspace)
     res = ProtectedGate().run(ctx)
     assert res.status is Status.ERROR
+
+
+def test_protected_gate_checks_literal_path_under_excluded_dirs(tmp_path: Path) -> None:
+    task_dir = tmp_path / "literal-excluded"
+    (task_dir / "repo" / "tests" / "__pycache__").mkdir(parents=True)
+    (task_dir / "repo" / ".harness").mkdir(parents=True)
+    (task_dir / "repo" / "tests" / "__pycache__" / "pinned.txt").write_text(
+        "baseline\n", encoding="utf-8"
+    )
+    (task_dir / "repo" / ".harness" / "keep.txt").write_text("baseline\n", encoding="utf-8")
+    (task_dir / "task.toml").write_text(
+        (
+            'id = "literal-excluded"\n'
+            "[workspace]\n"
+            'protected = ["tests/**", "tests/__pycache__/pinned.txt", ".harness/keep.txt"]\n'
+        ),
+        encoding="utf-8",
+    )
+    (task_dir / "instruction.md").write_text("x\n", encoding="utf-8")
+    task = load_task(task_dir)
+    ws = create_workspace(task, tmp_path / "ws")
+
+    # Unrelated bytecode under a glob-protected dir is still ignored.
+    (ws / "tests" / "__pycache__" / "ephemeral.cpython-312.pyc").write_bytes(b"\x00\x01")
+    ok_res = ProtectedGate().run(GateContext(task=task, workspace=ws, runner=_ForbiddenRunner()))
+    assert ok_res.status is Status.PASS
+
+    # Modifying explicitly named literal paths under __pycache__ or .harness must fail.
+    (ws / "tests" / "__pycache__" / "pinned.txt").write_text("tampered\n", encoding="utf-8")
+    (ws / ".harness" / "keep.txt").write_text("tampered\n", encoding="utf-8")
+    fail_res = ProtectedGate().run(GateContext(task=task, workspace=ws, runner=_ForbiddenRunner()))
+    assert fail_res.status is Status.FAIL
+    assert "changed: tests/__pycache__/pinned.txt" in fail_res.feedback
+    assert "changed: .harness/keep.txt" in fail_res.feedback
+
+
+def test_protected_gate_read_error_is_error_not_pass(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ctx = _setup(tmp_path)
+
+    def _boom(self: Path) -> bytes:
+        raise PermissionError(f"denied reading {self.name}")
+
+    monkeypatch.setattr(Path, "read_bytes", _boom)
+
+    res = ProtectedGate().run(ctx)
+    assert res.status is Status.ERROR
+    assert "denied reading" in res.detail

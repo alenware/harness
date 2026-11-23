@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
-from pathlib import Path
+import glob
+from pathlib import Path, PurePosixPath
 
 from harness.contracts import GateContext, GateResult, Status
 from harness.workspace import HARNESS_DIR_NAME
 
+_GLOB_EXCLUDED_DIRS: frozenset[str] = frozenset({HARNESS_DIR_NAME, "__pycache__"})
 
-def _expand_patterns(raw_pattern: str) -> list[str]:
-    pattern = raw_pattern.replace("\\", "/")
+
+def _expand_patterns(pattern: str) -> list[str]:
     # In Python 3.12, Path.glob("dir/**") yields directories only, not files inside them.
     if pattern == "**" or pattern.endswith("/**"):
         return [pattern, f"{pattern}/*"]
@@ -19,22 +21,28 @@ def _expand_patterns(raw_pattern: str) -> list[str]:
 def _collect_protected(root: Path, patterns: tuple[str, ...]) -> dict[str, Path]:
     matched: dict[str, Path] = {}
     for raw_pattern in patterns:
-        for pattern in _expand_patterns(raw_pattern):
-            for candidate in root.glob(pattern):
+        pattern = raw_pattern.replace("\\", "/")
+        if not glob.has_magic(pattern):
+            candidate = root / Path(pattern)
+            if not (candidate.exists() or candidate.is_symlink()):
+                continue
+            if candidate.is_dir() and not candidate.is_symlink():
+                continue
+            rel = candidate.relative_to(root)
+            matched[rel.as_posix()] = candidate
+            continue
+
+        pattern_parts = set(PurePosixPath(pattern).parts)
+        excluded = _GLOB_EXCLUDED_DIRS - pattern_parts
+        for expanded in _expand_patterns(pattern):
+            for candidate in root.glob(expanded):
                 if candidate.is_dir() and not candidate.is_symlink():
                     continue
                 rel = candidate.relative_to(root)
-                if HARNESS_DIR_NAME in rel.parts or "__pycache__" in rel.parts:
+                if excluded.intersection(rel.parts):
                     continue
                 matched[rel.as_posix()] = candidate
     return matched
-
-
-def _safe_read_bytes(path: Path) -> bytes | None:
-    try:
-        return path.read_bytes()
-    except OSError:
-        return None
 
 
 class ProtectedGate:
@@ -67,12 +75,30 @@ class ProtectedGate:
 
         deleted = sorted(rel for rel in repo_files if rel not in ws_files)
         added = sorted(rel for rel in ws_files if rel not in repo_files)
-        changed = sorted(
-            rel
-            for rel in repo_files
-            if rel in ws_files
-            and _safe_read_bytes(repo_files[rel]) != _safe_read_bytes(ws_files[rel])
-        )
+
+        changed: list[str] = []
+        read_errors: list[str] = []
+        for rel in sorted(rel for rel in repo_files if rel in ws_files):
+            try:
+                repo_bytes = repo_files[rel].read_bytes()
+            except OSError as exc:
+                read_errors.append(f"{repo_files[rel]}: {exc}")
+                continue
+            try:
+                ws_bytes = ws_files[rel].read_bytes()
+            except OSError as exc:
+                read_errors.append(f"{ws_files[rel]}: {exc}")
+                continue
+            if repo_bytes != ws_bytes:
+                changed.append(rel)
+
+        if read_errors:
+            return GateResult(
+                gate=self.name,
+                status=Status.ERROR,
+                summary=f"failed to read {len(read_errors)} protected file(s)",
+                detail="\n".join(read_errors),
+            )
 
         if not changed and not deleted and not added:
             return GateResult(
