@@ -108,7 +108,7 @@ def test_load_task_missing_task_toml(tmp_path: Path) -> None:
     (task_dir / "task.toml").unlink()
     with pytest.raises(TaskError) as exc:
         load_task(task_dir)
-    assert "task.toml" in str(exc.value)
+    assert "missing required file 'task.toml'" in str(exc.value)
 
 
 def test_load_task_missing_instruction(tmp_path: Path) -> None:
@@ -116,7 +116,7 @@ def test_load_task_missing_instruction(tmp_path: Path) -> None:
     (task_dir / "instruction.md").unlink()
     with pytest.raises(TaskError) as exc:
         load_task(task_dir)
-    assert "instruction.md" in str(exc.value)
+    assert "missing required file 'instruction.md'" in str(exc.value)
 
 
 def test_load_task_missing_repo(tmp_path: Path) -> None:
@@ -124,7 +124,9 @@ def test_load_task_missing_repo(tmp_path: Path) -> None:
     shutil.rmtree(task_dir / "repo")
     with pytest.raises(TaskError) as exc:
         load_task(task_dir)
-    assert "repo" in str(exc.value)
+    msg = str(exc.value)
+    assert "missing required directory 'repo/'" in msg
+    assert str((task_dir / "repo").resolve()) in msg
 
 
 def test_load_task_invalid_toml(tmp_path: Path) -> None:

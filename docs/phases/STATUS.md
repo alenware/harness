@@ -26,7 +26,7 @@ the code does not say.
 - `contracts.py` fit phase 1 without changes; `task.toml` accepts optional `title` (validated as `str`).
 - `tests/fixtures/tasks/conftest.py` sets `collect_ignore_glob = ["*"]` so root `pytest` does not collect fixture tests; phase 3's `02-truncate` fixture is automatically ignored too.
 - `LocalRunner` resolves `argv[0]` via `shutil.which(..., path=proc_env["PATH"])` so Windows venv Python wins over base Python under `CreateProcess`.
-- `ProtectedGate` expands `**` / `dir/**` to also glob `dir/**/*` because Python 3.12 `Path.glob("dir/**")` yields directories only; `__pycache__` and `.harness` are ignored only under glob expansion, never for literal protected paths.
+- `ProtectedGate` expands `**` / `dir/**` to also glob `dir/**/*` because Python 3.12 `Path.glob("dir/**")` yields directories only; `__pycache__` and `.harness` are ignored only for new workspace files under glob expansion, never for baseline files or literal paths.
 - `hidden_copy` removes `.harness/` when empty, so nested `hidden_copy` calls (phase 3 fuzz + properties) leave no `.harness/` behind.
 - `--only` naming a known but unregistered gate (`properties`, `fuzz`) skips it with a note; an unknown name is exit 2, and so is a selection left with no registered gate. Moot once phase 3 registers both.
 - `harness gate` currently accepts `--runner local` only; phase 2 or phase 3 should wire `--runner docker` into `_cmd_gate`.

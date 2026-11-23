@@ -18,7 +18,12 @@ def _expand_patterns(pattern: str) -> list[str]:
     return [pattern]
 
 
-def _collect_protected(root: Path, patterns: tuple[str, ...]) -> dict[str, Path]:
+def _collect_protected(
+    root: Path,
+    patterns: tuple[str, ...],
+    *,
+    baseline_keys: frozenset[str] | None = None,
+) -> dict[str, Path]:
     matched: dict[str, Path] = {}
     for raw_pattern in patterns:
         pattern = raw_pattern.replace("\\", "/")
@@ -39,9 +44,14 @@ def _collect_protected(root: Path, patterns: tuple[str, ...]) -> dict[str, Path]
                 if candidate.is_dir() and not candidate.is_symlink():
                     continue
                 rel = candidate.relative_to(root)
-                if excluded.intersection(rel.parts):
+                rel_posix = rel.as_posix()
+                if (
+                    baseline_keys is not None
+                    and rel_posix not in baseline_keys
+                    and excluded.intersection(rel.parts)
+                ):
                     continue
-                matched[rel.as_posix()] = candidate
+                matched[rel_posix] = candidate
     return matched
 
 
@@ -71,7 +81,11 @@ class ProtectedGate:
             )
 
         repo_files = _collect_protected(ctx.task.repo_dir, ctx.task.protected)
-        ws_files = _collect_protected(ctx.workspace, ctx.task.protected)
+        ws_files = _collect_protected(
+            ctx.workspace,
+            ctx.task.protected,
+            baseline_keys=frozenset(repo_files),
+        )
 
         deleted = sorted(rel for rel in repo_files if rel not in ws_files)
         added = sorted(rel for rel in ws_files if rel not in repo_files)

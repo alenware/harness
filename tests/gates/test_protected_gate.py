@@ -114,6 +114,41 @@ def test_protected_gate_checks_literal_path_under_excluded_dirs(tmp_path: Path) 
     assert "changed: .harness/keep.txt" in fail_res.feedback
 
 
+def test_protected_gate_recursive_glob_checks_baseline_file_under_excluded_dir(
+    tmp_path: Path,
+) -> None:
+    task_dir = tmp_path / "glob-baseline-excluded"
+    (task_dir / "repo" / "assets" / "__pycache__").mkdir(parents=True)
+    (task_dir / "repo" / "assets" / "__pycache__" / "expected.txt").write_text(
+        "original\n", encoding="utf-8"
+    )
+    (task_dir / "task.toml").write_text(
+        'id = "glob-baseline-excluded"\n[workspace]\nprotected = ["assets/**"]\n',
+        encoding="utf-8",
+    )
+    (task_dir / "instruction.md").write_text("x\n", encoding="utf-8")
+    task = load_task(task_dir)
+    ws = create_workspace(task, tmp_path / "ws")
+
+    # New bytecode under the same globbed directory still passes.
+    (ws / "assets" / "__pycache__" / "new.cpython-312.pyc").write_bytes(b"\x00\x01")
+    ok_res = ProtectedGate().run(GateContext(task=task, workspace=ws, runner=_ForbiddenRunner()))
+    assert ok_res.status is Status.PASS
+    assert "1 protected file(s) intact" in ok_res.summary
+
+    # Changing a baseline file under __pycache__ matched by assets/** must fail.
+    (ws / "assets" / "__pycache__" / "expected.txt").write_text("tampered\n", encoding="utf-8")
+    fail_res = ProtectedGate().run(GateContext(task=task, workspace=ws, runner=_ForbiddenRunner()))
+    assert fail_res.status is Status.FAIL
+    assert "changed: assets/__pycache__/expected.txt" in fail_res.feedback
+
+    # Deleting that baseline file must also fail.
+    (ws / "assets" / "__pycache__" / "expected.txt").unlink()
+    del_res = ProtectedGate().run(GateContext(task=task, workspace=ws, runner=_ForbiddenRunner()))
+    assert del_res.status is Status.FAIL
+    assert "deleted: assets/__pycache__/expected.txt" in del_res.feedback
+
+
 def test_protected_gate_read_error_is_error_not_pass(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
