@@ -28,6 +28,7 @@ the code does not say.
 - On Linux hosts with `euid != 1000` (such as `ubuntu-latest` uid 1001), `DockerRunner` needs the `acl` package: per run it saves each owned mount dir's ACL (`getfacl`), adds entries for uid 1000 and the host uid only (`setfacl`), and restores the saved ACL after. Without ACLs it raises `SandboxError`; there is no `o+rwx` fallback.
 - Phase 1 was not merged on `main` when phase 2 was built: **phase 3 must add `--runner docker` to `harness gate`**.
 - `harness image build` and `harness image check` default to `HARNESS_IMAGE` or `harness-gates:local` and use `docker/` as context.
+- Known debt (accepted): Docker readiness checks (`docker info`, `docker image inspect`) run before the per-run timeout clock starts, so a slow daemon can push a `timeout_s=2` run past 15 s.
 
 ### Phase 1
 

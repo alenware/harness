@@ -6,7 +6,7 @@ import shutil
 import subprocess
 import threading
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
 import pytest
@@ -197,7 +197,7 @@ def test_sandbox_error_when_docker_or_image_missing(
 
     monkeypatch.setattr(docker_mod, "image_exists", lambda _name: True)
     monkeypatch.setattr(
-        docker_mod, "_container_write_access", lambda *_a, **_kw: contextlib.nullcontext(False)
+        docker_mod, "_container_write_access", lambda *_a, **_kw: contextlib.nullcontext(0)
     )
 
     def raise_oserror(*_a: object, **_kw: object) -> object:
@@ -213,7 +213,7 @@ def test_timeout_cleanup_calls_kill_and_rm(tmp_path: Path, monkeypatch: pytest.M
     monkeypatch.setattr(docker_mod, "docker_available", lambda: True)
     monkeypatch.setattr(docker_mod, "image_exists", lambda _name: True)
     monkeypatch.setattr(
-        docker_mod, "_container_write_access", lambda *_a, **_kw: contextlib.nullcontext(False)
+        docker_mod, "_container_write_access", lambda *_a, **_kw: contextlib.nullcontext(0)
     )
 
     cleanup_cmds: list[list[str]] = []
@@ -264,7 +264,7 @@ def test_timeout_cleanup_bounded_under_stalled_daemon(
     monkeypatch.setattr(docker_mod, "docker_available", lambda: True)
     monkeypatch.setattr(docker_mod, "image_exists", lambda _name: True)
     monkeypatch.setattr(
-        docker_mod, "_container_write_access", lambda *_a, **_kw: contextlib.nullcontext(False)
+        docker_mod, "_container_write_access", lambda *_a, **_kw: contextlib.nullcontext(0)
     )
 
     clock = 100.0
@@ -323,7 +323,7 @@ def test_timeout_cleanup_reports_rm_failure_and_ignores_already_gone(
     monkeypatch.setattr(docker_mod, "docker_available", lambda: True)
     monkeypatch.setattr(docker_mod, "image_exists", lambda _name: True)
     monkeypatch.setattr(
-        docker_mod, "_container_write_access", lambda *_a, **_kw: contextlib.nullcontext(False)
+        docker_mod, "_container_write_access", lambda *_a, **_kw: contextlib.nullcontext(0)
     )
 
     class TimeoutThenDrainProc:
@@ -855,11 +855,11 @@ def test_overlapping_runs_refcount_acl_and_restore_original(
     ctx_a = docker_mod._container_write_access(tmp_path, ".")
     ctx_b = docker_mod._container_write_access(tmp_path, ".")
 
-    assert ctx_a.__enter__() is True
+    assert ctx_a.__enter__() == 1
     assert "GRANT:" in acl_state[key]
     assert len(calls) == 2
 
-    assert ctx_b.__enter__() is True
+    assert ctx_b.__enter__() == 1
     assert len(calls) == 2  # B reuses A's active grant; does not re-save or re-grant.
 
     ctx_a.__exit__(None, None, None)
@@ -871,25 +871,183 @@ def test_overlapping_runs_refcount_acl_and_restore_original(
     assert len(calls) == 3
     assert docker_mod._ACTIVE_ACL_GRANTS == {}
 
-    # Multi-threaded overlap with a barrier verifies lock + refcount under concurrency.
+    # Multi-threaded overlap forced with events: fails reliably if _ACL_LOCK is removed.
     calls.clear()
-    barrier = threading.Barrier(2)
+    t1_in_getfacl = threading.Event()
+    t2_entered_getfacl = threading.Event()
+    inside_barrier = threading.Barrier(2)
+    getfacl_calls = 0
+
+    def racing_acl_tool(
+        argv: Sequence[str],
+        stdin: str | None = None,
+        *,
+        timeout: float = 2.0,
+    ) -> str | None:
+        nonlocal getfacl_calls
+        if argv[0] == "getfacl":
+            getfacl_calls += 1
+            if getfacl_calls == 1:
+                t1_in_getfacl.set()
+                # Without _ACL_LOCK, thread 2 enters getfacl during this window and sets
+                # t2_entered_getfacl immediately. With _ACL_LOCK, thread 2 blocks on the lock.
+                t2_entered_getfacl.wait(timeout=0.15)
+            else:
+                t2_entered_getfacl.set()
+        return stateful_acl_tool(argv, stdin=stdin, timeout=timeout)
+
+    monkeypatch.setattr(docker_mod, "_acl_tool", racing_acl_tool)
 
     def worker() -> None:
         with docker_mod._container_write_access(tmp_path, "."):
-            barrier.wait(timeout=5.0)
+            inside_barrier.wait(timeout=5.0)
             assert "GRANT:" in acl_state[key]
 
     t1 = threading.Thread(target=worker)
     t2 = threading.Thread(target=worker)
     t1.start()
+    assert t1_in_getfacl.wait(timeout=5.0)
     t2.start()
     t1.join(timeout=5.0)
     t2.join(timeout=5.0)
     assert not t1.is_alive()
     assert not t2.is_alive()
+    assert not t2_entered_getfacl.is_set()
+    assert getfacl_calls == 1
     assert acl_state[key] == original_acl
     assert len(calls) == 3
+    assert docker_mod._ACTIVE_ACL_GRANTS == {}
+
+
+def test_nested_cwd_slow_child_restore_does_not_starve_root_restore(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With cwd='sub', child restore has its own budget and cannot starve the root restore."""
+    sub = tmp_path / "sub"
+    sub.mkdir()
+    runner = DockerRunner(tmp_path, image="img:1")
+    monkeypatch.setattr(docker_mod, "docker_available", lambda: True)
+    monkeypatch.setattr(docker_mod, "image_exists", lambda _name: True)
+    monkeypatch.setattr(os, "geteuid", lambda: 1001, raising=False)
+    monkeypatch.setattr(docker_mod, "_owner", lambda _d: 1001)
+    monkeypatch.setattr(shutil, "which", lambda name: f"/usr/bin/{name}")
+
+    root_key = str(tmp_path.resolve())
+    sub_key = str(sub.resolve())
+    orig_root = f"# file: {root_key}\nuser::rwx\nuser:1000:r-x\n"
+    orig_sub = f"# file: {sub_key}\nuser::rwx\ndefault:user:1001:r-x\n"
+    acl_state: dict[str, str] = {root_key: orig_root, sub_key: orig_sub}
+
+    start_clock = 200.0
+    clock = start_clock
+    monkeypatch.setattr(time, "monotonic", lambda: clock)
+
+    class StalledProc:
+        def __init__(self) -> None:
+            self.returncode: int | None = None
+            self.stdout = None
+            self.stderr = None
+            self.killed = False
+
+        def communicate(self, timeout: float | None = None) -> tuple[bytes, bytes]:
+            nonlocal clock
+            assert timeout is not None
+            clock += timeout
+            raise subprocess.TimeoutExpired(["docker"], timeout)
+
+        def kill(self) -> None:
+            self.killed = True
+
+        def wait(self, timeout: float | None = None) -> int:
+            nonlocal clock
+            assert timeout is not None
+            clock += timeout
+            raise subprocess.TimeoutExpired(["docker"], timeout)
+
+    monkeypatch.setattr(subprocess, "Popen", lambda *_a, **_kw: StalledProc())
+
+    def make_fake_run(*, sub_stalls: bool) -> Callable[..., subprocess.CompletedProcess[object]]:
+        def fake_run(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[object]:
+            nonlocal clock
+            timeout = kwargs.get("timeout")
+            assert isinstance(timeout, float)
+            exe_name = Path(cmd[0]).name
+            if exe_name == "getfacl":
+                target = str(Path(cmd[-1]).resolve())
+                return subprocess.CompletedProcess(cmd, 0, acl_state[target], "")
+            if exe_name == "setfacl" and "-m" in cmd:
+                target = str(Path(cmd[-1]).resolve())
+                acl_state[target] = acl_state[target] + f"GRANT:{cmd[2]}\n"
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+            if exe_name == "setfacl" and "--restore=-" in cmd:
+                stdin = kwargs.get("input")
+                assert isinstance(stdin, str)
+                target = str(Path(stdin.splitlines()[0].removeprefix("# file: ")).resolve())
+                if target == sub_key and sub_stalls:
+                    clock += timeout
+                    raise subprocess.TimeoutExpired(cmd, timeout)
+                if timeout < 1.5:
+                    clock += timeout
+                    raise subprocess.TimeoutExpired(cmd, timeout)
+                clock += 1.5
+                acl_state[target] = stdin
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+            clock += timeout
+            raise subprocess.TimeoutExpired(cmd, timeout)
+
+        return fake_run
+
+    # Case A: both restores take 1.5s after stalled Docker cleanup -> both succeed, total < 15s.
+    monkeypatch.setattr(subprocess, "run", make_fake_run(sub_stalls=False))
+    res = runner.run(["sleep", "60"], cwd="sub", timeout_s=2.0)
+    elapsed = clock - start_clock
+    assert res.timed_out is True
+    assert elapsed < 15.0
+    assert res.duration_s == pytest.approx(elapsed)
+    assert acl_state[sub_key] == orig_sub
+    assert acl_state[root_key] == orig_root
+    assert "failed to restore ACL" not in res.stderr
+    assert docker_mod._ACTIVE_ACL_GRANTS == {}
+
+    # Case B: child restore stalls completely -> root still gets its own budget and restores.
+    start_clock = clock
+    monkeypatch.setattr(subprocess, "run", make_fake_run(sub_stalls=True))
+    res_child_stall = runner.run(["sleep", "60"], cwd="sub", timeout_s=2.0)
+    elapsed_b = clock - start_clock
+    assert res_child_stall.timed_out is True
+    assert elapsed_b < 15.0
+    assert res_child_stall.duration_s == pytest.approx(elapsed_b)
+    assert acl_state[root_key] == orig_root
+    err_lines = res_child_stall.stderr.splitlines()
+    assert f"[harness] failed to restore ACL on {sub_key}" in err_lines
+    assert f"[harness] failed to restore ACL on {root_key}" not in err_lines
+    assert docker_mod._ACTIVE_ACL_GRANTS == {}
+
+    # Case C: restore deadline already expired -> saved ACL is kept until restore is attempted,
+    # so a subsequent run restores the original ACL rather than the widened grant.
+    acl_state[root_key] = orig_root
+    restore_errs: list[str] = []
+    with docker_mod._container_write_access(
+        tmp_path,
+        ".",
+        setup_deadline=clock + 5.0,
+        restore_deadline=clock - 1.0,
+        errors=restore_errs,
+    ):
+        assert "GRANT:" in acl_state[root_key]
+    assert any("cleanup deadline exceeded before restoring ACL" in e for e in restore_errs)
+    assert tmp_path.resolve() in docker_mod._ACTIVE_ACL_GRANTS
+    assert docker_mod._ACTIVE_ACL_GRANTS[tmp_path.resolve()].saved_acl == orig_root
+
+    # Next run reuses the preserved original ACL and restores it cleanly.
+    with docker_mod._container_write_access(
+        tmp_path,
+        ".",
+        setup_deadline=clock + 5.0,
+        restore_deadline=clock + 5.0,
+    ):
+        assert "GRANT:" in acl_state[root_key]
+    assert acl_state[root_key] == orig_root
     assert docker_mod._ACTIVE_ACL_GRANTS == {}
 
 
@@ -937,10 +1095,13 @@ def test_failed_acl_restore_reported_in_stderr_unless_dir_gone(
     assert str(tmp_path.resolve()) in res.stderr
 
     # If the container deletes a subdirectory, ACL restore stays silent for the gone dir.
+    # Exact-path matching ensures the test fails if missing-directory guards are removed.
     sub = tmp_path / "ephemeral"
     sub.mkdir()
+    root_resolved = str(tmp_path.resolve())
+    restored_paths: list[str] = []
 
-    def restore_root_ok_sub_gone(
+    def restore_exact_path(
         argv: Sequence[str],
         stdin: str | None = None,
         *,
@@ -950,16 +1111,20 @@ def test_failed_acl_restore_reported_in_stderr_unless_dir_gone(
             return f"# file: {argv[-1]}\nuser::rwx\n"
         if argv[0] == "setfacl" and "-m" in argv:
             return ""
-        if stdin and str(tmp_path) in stdin:
+        assert stdin is not None
+        target = str(Path(stdin.splitlines()[0].removeprefix("# file: ")).resolve())
+        restored_paths.append(target)
+        if target == root_resolved:
             return ""
         return None
 
-    monkeypatch.setattr(docker_mod, "_acl_tool", restore_root_ok_sub_gone)
+    monkeypatch.setattr(docker_mod, "_acl_tool", restore_exact_path)
     monkeypatch.setattr(subprocess, "Popen", lambda *_a, **_kw: OkProc(on_run=lambda: sub.rmdir()))
 
     res_gone = runner.run(["rmdir", "ephemeral"], cwd="ephemeral")
     assert res_gone.exit_code == 0
     assert res_gone.stderr == ""
+    assert restored_paths == [root_resolved]
 
 
 def test_timeout_second_communicate_does_not_duplicate_output(
@@ -970,7 +1135,7 @@ def test_timeout_second_communicate_does_not_duplicate_output(
     monkeypatch.setattr(docker_mod, "docker_available", lambda: True)
     monkeypatch.setattr(docker_mod, "image_exists", lambda _name: True)
     monkeypatch.setattr(
-        docker_mod, "_container_write_access", lambda *_a, **_kw: contextlib.nullcontext(False)
+        docker_mod, "_container_write_access", lambda *_a, **_kw: contextlib.nullcontext(0)
     )
     monkeypatch.setattr(
         subprocess,

@@ -24,12 +24,12 @@ CONTAINER_GID = 1000
 
 _CLEANUP_BUDGET_S = 10.0
 _ACL_SETUP_BUDGET_S = 3.0
-_ACL_RESTORE_RESERVE_S = 2.0
+_ACL_RESTORE_PER_DIR_S = 2.0
 _ACL_STEP_CAP_S = 2.0
-_KILL_STEP_CAP_S = 2.0
-_DRAIN_STEP_CAP_S = 2.0
+_KILL_STEP_CAP_S = 1.5
+_DRAIN_STEP_CAP_S = 1.5
 _WAIT_STEP_CAP_S = 1.0
-_RM_STEP_CAP_S = 2.0
+_RM_STEP_CAP_S = 1.5
 
 
 @dataclass
@@ -254,7 +254,7 @@ def _acquire_dir_acl(directory: Path, host_uid: int, *, deadline: float) -> Path
     key = directory.resolve()
     with _ACL_LOCK:
         existing = _ACTIVE_ACL_GRANTS.get(key)
-        if existing is not None:
+        if existing is not None and existing.refcount > 0:
             existing.refcount += 1
             return key
 
@@ -267,8 +267,14 @@ def _acquire_dir_acl(directory: Path, host_uid: int, *, deadline: float) -> Path
 
         # No o+rwx fallback: it would open the workspace to every local user, and the host
         # still could not delete directories the container creates.
-        get_timeout = _remaining_budget(deadline, _ACL_STEP_CAP_S)
-        saved = _acl_tool(["getfacl", "--absolute-names", str(directory)], timeout=get_timeout)
+        if existing is not None:
+            saved: str | None = existing.saved_acl
+        else:
+            get_timeout = _remaining_budget(deadline, _ACL_STEP_CAP_S)
+            saved = _acl_tool(
+                ["getfacl", "--absolute-names", str(directory)],
+                timeout=get_timeout,
+            )
         set_timeout = _remaining_budget(deadline, _ACL_STEP_CAP_S)
         if (
             saved is None
@@ -292,22 +298,27 @@ def _release_dir_acl(key: Path, *, deadline: float) -> str | None:
     """Decrement the in-process refcount for ``key`` and restore its ACL when the last run exits."""
     with _ACL_LOCK:
         state = _ACTIVE_ACL_GRANTS.get(key)
-        if state is None:
+        if state is None or state.refcount <= 0:
             return None
         state.refcount -= 1
         if state.refcount > 0:
             return None
-        _ACTIVE_ACL_GRANTS.pop(key)
         if not key.exists():
+            _ACTIVE_ACL_GRANTS.pop(key, None)
             return None
-        timeout = _remaining_budget(deadline, _ACL_STEP_CAP_S)
+        timeout = _remaining_budget(deadline, _ACL_RESTORE_PER_DIR_S)
         if timeout <= 0:
+            # Keep the saved ACL until restore is actually attempted so a later run can
+            # still restore the original ACL rather than saving the widened grant.
             return f"[harness] cleanup deadline exceeded before restoring ACL on {key}"
-        restored = _acl_tool(
-            ["setfacl", "--restore=-"],
-            stdin=state.saved_acl,
-            timeout=timeout,
-        )
+        try:
+            restored = _acl_tool(
+                ["setfacl", "--restore=-"],
+                stdin=state.saved_acl,
+                timeout=timeout,
+            )
+        finally:
+            _ACTIVE_ACL_GRANTS.pop(key, None)
         if restored is None:
             if not key.exists():
                 return None
@@ -323,19 +334,21 @@ def _container_write_access(
     setup_deadline: float | None = None,
     restore_deadline: float | None = None,
     errors: list[str] | None = None,
-) -> Iterator[bool]:
+) -> Iterator[int]:
     """Let container uid 1000 write into the mount for the duration of one run.
 
     Only needed on POSIX hosts whose uid is not 1000 (for example GitHub Actions,
     uid 1001). Adds POSIX ACL entries that name uid 1000 and the host uid only, and
-    restores the directory's original ACL when the last overlapping run ends.
-    Per-directory reference counting covers overlapping runs within one process only
-    (not across separate OS processes). Directories the host user does not own are
-    left alone.
+    restores each directory's original ACL when the last overlapping run ends, giving
+    each directory its own restore budget. Per-directory reference counting covers
+    overlapping runs within one process only (not across separate OS processes).
+    Directories the host user does not own are left alone.
+
+    Yields the number of directories with an active ACL grant for this run.
     """
     geteuid = getattr(os, "geteuid", None)
     if not callable(geteuid) or geteuid() == CONTAINER_UID:
-        yield False
+        yield 0
         return
     host_uid = int(geteuid())
     effective_setup_deadline = (
@@ -347,15 +360,18 @@ def _container_write_access(
             key = _acquire_dir_acl(directory, host_uid, deadline=effective_setup_deadline)
             if key is not None:
                 acquired.append(key)
-        yield bool(acquired)
+        yield len(acquired)
     finally:
+        dirs_to_release = list(reversed(acquired))
         effective_restore_deadline = (
             restore_deadline
             if restore_deadline is not None
-            else time.monotonic() + _ACL_RESTORE_RESERVE_S
+            else time.monotonic() + len(dirs_to_release) * _ACL_RESTORE_PER_DIR_S
         )
-        for key in reversed(acquired):
-            err = _release_dir_acl(key, deadline=effective_restore_deadline)
+        for idx, key in enumerate(dirs_to_release):
+            remaining_after = len(dirs_to_release) - 1 - idx
+            dir_deadline = effective_restore_deadline - remaining_after * _ACL_RESTORE_PER_DIR_S
+            err = _release_dir_acl(key, deadline=dir_deadline)
             if err is not None and errors is not None:
                 errors.append(err)
 
@@ -551,10 +567,8 @@ class DockerRunner:
             setup_deadline=setup_deadline,
             restore_deadline=overall_deadline,
             errors=restore_errors,
-        ) as has_acl_grant:
-            docker_deadline = (
-                overall_deadline - _ACL_RESTORE_RESERVE_S if has_acl_grant else overall_deadline
-            )
+        ) as acl_dir_count:
+            docker_deadline = overall_deadline - acl_dir_count * _ACL_RESTORE_PER_DIR_S
             exit_code, stdout_bytes, stderr_bytes, timed_out = self._run_container(
                 docker_argv,
                 container_name,
