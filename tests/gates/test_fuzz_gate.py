@@ -12,6 +12,7 @@ from harness.contracts import CommandResult, GateContext, Status
 from harness.gates.fuzz import (
     MAX_COUNTEREXAMPLE_BYTES,
     FuzzGate,
+    _grant_container_write_acl,
     format_bytes_counterexample,
     is_code_under_test_import_error,
     parse_fuzz_output,
@@ -368,6 +369,41 @@ def test_fuzz_gate_multiple_targets_without_properties_and_cleanup_on_exception(
     with pytest.raises(RuntimeError, match="runner exploded"):
         FuzzGate().run(GateContext(task=task, workspace=ws, runner=_BoomRunner()))
     assert not (ws / ".harness").exists()
+
+
+def test_grant_container_write_acl_invokes_setfacl_when_uid_differs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+    import subprocess
+
+    target_dir = tmp_path / "artifacts"
+    target_dir.mkdir()
+    calls: list[list[str]] = []
+
+    def _fake_run(argv: Sequence[str], **_kwargs: object) -> subprocess.CompletedProcess[bytes]:
+        calls.append(list(argv))
+        return subprocess.CompletedProcess(list(argv), 0, b"", b"")
+
+    monkeypatch.setattr(os, "geteuid", lambda: 1001, raising=False)
+    monkeypatch.setattr(shutil, "which", lambda _name: "/usr/bin/setfacl")
+    monkeypatch.setattr(subprocess, "run", _fake_run)
+
+    _grant_container_write_acl(target_dir)
+    assert calls == [
+        [
+            "/usr/bin/setfacl",
+            "-m",
+            "u:1000:rwx,d:u:1000:rwx,d:u:1001:rwx",
+            str(target_dir),
+        ]
+    ]
+
+    # No-op when host uid already matches container uid 1000.
+    calls.clear()
+    monkeypatch.setattr(os, "geteuid", lambda: 1000, raising=False)
+    _grant_container_write_acl(target_dir)
+    assert calls == []
 
 
 def test_fuzz_gate_runner_timeout_and_missing_dir_are_error(tmp_path: Path) -> None:

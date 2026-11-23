@@ -9,7 +9,7 @@ true when the PR merges.
 | 0 Scaffold and contracts | merged | Claude Fable 5.2 (Claude Code) | — | initial commit | — |
 | 1 Gate core | merged | Gemini 4 Neon (Antigravity) | GPT gpt-6.2-sol (Codex) | #2 | — |
 | 2 Docker sandbox | merged | Gemini 4 Neon (Antigravity) | GPT gpt-6.2-sol (Codex) | #4 | — (Docker Desktop check done by the human on 2026-11-23: `harness image build` ok, `pytest -m docker` 10 passed) |
-| 3 Property and fuzz gates | merged | Gemini 4 Neon (Antigravity) | | | — |
+| 3 Property and fuzz gates | merged | Gemini 4 Neon (Antigravity) | | #6 | — |
 | 4 Tasks and trial loop | not started | | | | |
 | 5 Native backend | not started | | | | |
 | 6 opencode backend | not started | | | | |
@@ -29,7 +29,7 @@ the code does not say.
 - Atheris 3.1.0 `-minimize_crash=1` fails when targets run as `python <target>` because libFuzzer re-execs `argv[0]` via `/bin/sh` without `python` (and Windows bind mounts reject `chmod +x`); `FuzzGate` attempts minimization once under a 10 s cap and falls back to the original artifact bytes.
 - Repeatability holds for both `PropertiesGate` and `FuzzGate` on `02-truncate` (fixed `-seed` and `-runs`): two runs return identical status and counterexamples.
 - Infinite-loop fuzz targets fail via libFuzzer `-timeout=5` (`timeout-*` artifact, `Status.FAIL`) under `fuzz_max_seconds + 40` s; runner timeout (`fuzz_max_seconds + 30` s) returns `Status.ERROR`.
-- `FuzzGate` joins `PYTHONPATH` with `:` for non-`LocalRunner` runners so Windows hosts running `DockerRunner` pass POSIX paths into Linux containers.
+- `FuzzGate` joins `PYTHONPATH` with `:` for non-`LocalRunner` runners so Windows hosts running `DockerRunner` pass POSIX paths into Linux containers, and applies a POSIX ACL for uid 1000 on `.harness/fuzz-artifacts` and `.harness/fuzz-min` when running under `DockerRunner` on Linux hosts with `euid != 1000`.
 - `02-truncate` (`fuzz_runs=20000`, `fuzz_seed=1`) passes all 5 gates on `oracle/` and catches `planted/` at `properties` (non-ASCII counterexample) and `fuzz` (6941 runs) while passing `tests` and `types`.
 
 ### Phase 2

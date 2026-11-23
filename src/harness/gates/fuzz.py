@@ -8,6 +8,7 @@ import os
 import re
 import shutil
 import stat
+import subprocess
 from collections.abc import Callable, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
@@ -15,6 +16,7 @@ from pathlib import Path
 
 from harness.contracts import GateContext, GateResult, Status
 from harness.gates.properties import FIX_GUIDANCE, HIDDEN_PROPERTIES_NAME, HIDDEN_PROPERTIES_REL
+from harness.runners.docker import CONTAINER_UID, DockerRunner
 from harness.runners.local import LocalRunner
 from harness.workspace import HARNESS_DIR_NAME, hidden_copy
 
@@ -98,6 +100,38 @@ def _handle_remove_readonly(
 def _remove_dir_quiet(path: Path) -> None:
     if path.exists():
         shutil.rmtree(path, onexc=_handle_remove_readonly)
+
+
+def _grant_container_write_acl(directory: Path) -> None:
+    """Grant container uid 1000 write access to a temporary artifact dir on POSIX hosts.
+
+    DockerRunner grants POSIX ACLs on the workspace root and ``cwd``, not on
+    host-created subdirectories such as ``.harness/fuzz-artifacts``. On Linux
+    hosts with ``euid != 1000`` (e.g. ``ubuntu-latest`` uid 1001), libFuzzer
+    needs write access inside the artifact directory to write ``crash-*`` /
+    ``timeout-*`` / ``oom-*`` files.
+    """
+    geteuid = getattr(os, "geteuid", None)
+    if not callable(geteuid):
+        return
+    host_uid = int(geteuid())
+    if host_uid == CONTAINER_UID:
+        return
+    setfacl = shutil.which("setfacl")
+    if setfacl is None:
+        return
+    with contextlib.suppress(OSError, subprocess.TimeoutExpired):
+        subprocess.run(
+            [
+                setfacl,
+                "-m",
+                f"u:{CONTAINER_UID}:rwx,d:u:{CONTAINER_UID}:rwx,d:u:{host_uid}:rwx",
+                str(directory),
+            ],
+            capture_output=True,
+            timeout=5.0,
+            check=False,
+        )
 
 
 def _extract_runs(text: str) -> int | None:
@@ -330,6 +364,8 @@ def _try_minimize(
     min_dir = ctx.workspace / HARNESS_DIR_NAME / MIN_DIR_NAME
     _remove_dir_quiet(min_dir)
     min_dir.mkdir(parents=True, exist_ok=True)
+    if isinstance(ctx.runner, DockerRunner):
+        _grant_container_write_acl(min_dir)
 
     max_time = max(1, math.ceil(minimize_timeout_s))
     argv = [
@@ -430,6 +466,8 @@ class FuzzGate:
             for target in targets:
                 _remove_dir_quiet(artifacts_dir)
                 artifacts_dir.mkdir(parents=True, exist_ok=True)
+                if isinstance(ctx.runner, DockerRunner):
+                    _grant_container_write_acl(artifacts_dir)
                 target_rel = f"{HIDDEN_FUZZ_REL}/{target.name}"
 
                 argv = [
