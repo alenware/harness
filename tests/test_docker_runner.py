@@ -1,0 +1,370 @@
+from __future__ import annotations
+
+import subprocess
+from pathlib import Path, PurePosixPath, PureWindowsPath
+
+import pytest
+
+from harness.contracts import Runner
+from harness.runners import docker as docker_mod
+from harness.runners.docker import (
+    CONTAINER_NAME_PREFIX,
+    MAX_OUTPUT_CHARS,
+    DockerRunner,
+    SandboxError,
+    build_docker_argv,
+    cap_output,
+    format_host_path,
+    resolve_container_cwd,
+)
+
+
+def test_docker_runner_implements_runner_protocol(tmp_path: Path) -> None:
+    runner = DockerRunner(tmp_path, image="harness-gates:test")
+    assert isinstance(runner, Runner)
+    assert runner.workspace == tmp_path.resolve()
+    assert runner.image == "harness-gates:test"
+    assert runner.name_prefix == CONTAINER_NAME_PREFIX
+
+
+def test_cap_output_and_decode() -> None:
+    assert cap_output("short", limit=100) == "short"
+    long_text = "A" * 100 + "B" * 200 + "C" * 100
+    capped = cap_output(long_text, limit=120)
+    assert len(capped) <= 120
+    assert capped.startswith("A")
+    assert capped.endswith("C")
+    assert "[truncated " in capped
+
+    assert cap_output("abcdef", limit=5) == "abcde"
+    assert docker_mod._decode_and_cap(None) == ""
+    assert docker_mod._decode_and_cap(b"hi\xff\r\nthere") == "hi\ufffd\nthere"
+
+
+def test_format_host_path_windows_and_posix(tmp_path: Path) -> None:
+    assert format_host_path(PurePosixPath("/tmp/work/repo")) == "/tmp/work/repo"
+    assert (
+        format_host_path(PureWindowsPath(r"C:\Users\alice\my workspace"))
+        == r"C:\Users\alice\my workspace"
+    )
+    assert (
+        format_host_path(PureWindowsPath(r"\\?\C:\Users\alice\workspace"))
+        == r"C:\Users\alice\workspace"
+    )
+    assert (
+        format_host_path(PureWindowsPath(r"\\?\UNC\server\share\workspace"))
+        == r"\\server\share\workspace"
+    )
+    assert format_host_path(tmp_path) == str(tmp_path.resolve())
+
+    with pytest.raises(ValueError, match="absolute"):
+        format_host_path(PurePosixPath("relative/path"))
+    with pytest.raises(ValueError, match="absolute"):
+        format_host_path(PureWindowsPath(r"relative\path"))
+
+
+def test_resolve_container_cwd_valid_and_escaping(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert resolve_container_cwd(".") == "/workspace"
+    assert resolve_container_cwd("") == "/workspace"
+    assert resolve_container_cwd("./") == "/workspace"
+    assert resolve_container_cwd("src/pkg") == "/workspace/src/pkg"
+    assert resolve_container_cwd(r"src\pkg") == "/workspace/src/pkg"
+    assert resolve_container_cwd("a/b/../c") == "/workspace/a/c"
+    assert resolve_container_cwd("sub", workspace=tmp_path) == "/workspace/sub"
+
+    for bad in ("..", "../outside", "a/../../outside", "/etc", r"\Windows", r"C:\Windows"):
+        with pytest.raises(ValueError, match="cwd"):
+            resolve_container_cwd(bad)
+
+    # Simulate a symlink inside workspace pointing outside workspace.
+    outside = tmp_path.parent / "outside_escape_target"
+    orig_resolve = Path.resolve
+
+    def fake_resolve(self: Path, strict: bool = False) -> Path:
+        if self.name == "escape_link":
+            return outside
+        return orig_resolve(self, strict=strict)
+
+    monkeypatch.setattr(Path, "resolve", fake_resolve)
+    with pytest.raises(ValueError, match="escapes workspace"):
+        resolve_container_cwd("escape_link", workspace=tmp_path)
+
+
+def test_build_docker_argv_defaults_posix() -> None:
+    argv = build_docker_argv(
+        ["python", "-c", "print(1)"],
+        workspace=PurePosixPath("/home/user/ws"),
+        image="harness-gates:local",
+        container_name="harness-run-abc123",
+    )
+    assert argv[:5] == ["docker", "run", "--rm", "--name", "harness-run-abc123"]
+    assert argv[5:7] == ["--network", "none"]
+    assert "--cpus" in argv
+    assert argv[argv.index("--cpus") + 1] == "1.0"
+    assert argv[argv.index("--memory") + 1] == "1024m"
+    assert argv[argv.index("--memory-swap") + 1] == "1024m"
+    assert argv[argv.index("--pids-limit") + 1] == "256"
+    assert argv[argv.index("--cap-drop") + 1] == "ALL"
+    assert argv[argv.index("--security-opt") + 1] == "no-new-privileges"
+    assert argv[argv.index("--user") + 1] == "1000:1000"
+    assert argv[argv.index("-v") + 1] == "/home/user/ws:/workspace:rw"
+    assert argv[argv.index("-w") + 1] == "/workspace"
+    assert "-e" not in argv
+    assert argv[-4:] == ["harness-gates:local", "python", "-c", "print(1)"]
+
+
+def test_build_docker_argv_windows_path_and_options() -> None:
+    argv = build_docker_argv(
+        ["pytest", "-q"],
+        workspace=PureWindowsPath(r"C:\Users\dev\my project"),
+        image="custom:tag",
+        container_name="harness-run-win1",
+        cwd=r"tests\unit",
+        env={"A": "1", "EMPTY": ""},
+        cpus=2.5,
+        memory_mb=512,
+        pids_limit=64,
+        network=True,
+    )
+    assert "--network" not in argv
+    assert argv[argv.index("--cpus") + 1] == "2.5"
+    assert argv[argv.index("--memory") + 1] == "512m"
+    assert argv[argv.index("--memory-swap") + 1] == "512m"
+    assert argv[argv.index("--pids-limit") + 1] == "64"
+    assert argv[argv.index("-v") + 1] == r"C:\Users\dev\my project:/workspace:rw"
+    assert argv[argv.index("-w") + 1] == "/workspace/tests/unit"
+    env_pairs = [argv[i + 1] for i, tok in enumerate(argv) if tok == "-e"]
+    assert env_pairs == ["A=1", "EMPTY="]
+    assert argv[-3:] == ["custom:tag", "pytest", "-q"]
+
+
+def test_build_docker_argv_and_init_validation(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="argv"):
+        build_docker_argv([], workspace=tmp_path, image="img", container_name="c1")
+    with pytest.raises(ValueError, match="cpus"):
+        build_docker_argv(["ls"], workspace=tmp_path, image="img", container_name="c1", cpus=0)
+    with pytest.raises(ValueError, match="memory_mb"):
+        build_docker_argv(["ls"], workspace=tmp_path, image="img", container_name="c1", memory_mb=0)
+    with pytest.raises(ValueError, match="pids_limit"):
+        build_docker_argv(
+            ["ls"], workspace=tmp_path, image="img", container_name="c1", pids_limit=0
+        )
+    with pytest.raises(ValueError, match="Invalid environment variable"):
+        build_docker_argv(
+            ["ls"],
+            workspace=tmp_path,
+            image="img",
+            container_name="c1",
+            env={"BAD=KEY": "1"},
+        )
+
+    with pytest.raises(ValueError, match="cpus"):
+        DockerRunner(tmp_path, cpus=0)
+    with pytest.raises(ValueError, match="memory_mb"):
+        DockerRunner(tmp_path, memory_mb=-1)
+    with pytest.raises(ValueError, match="pids_limit"):
+        DockerRunner(tmp_path, pids_limit=0)
+
+    runner = DockerRunner(tmp_path, image="img:1")
+    with pytest.raises(ValueError, match="argv"):
+        runner.run([])
+    with pytest.raises(ValueError, match="timeout_s"):
+        runner.run(["echo", "hi"], timeout_s=0)
+
+
+def test_sandbox_error_when_docker_or_image_missing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runner = DockerRunner(tmp_path, image="missing:img")
+
+    monkeypatch.setattr(docker_mod, "docker_available", lambda: False)
+    with pytest.raises(SandboxError, match="harness image build"):
+        runner.run(["echo", "hi"])
+
+    monkeypatch.setattr(docker_mod, "docker_available", lambda: True)
+    monkeypatch.setattr(docker_mod, "image_exists", lambda _name: False)
+    with pytest.raises(SandboxError, match="harness image build") as exc_info:
+        runner.run(["echo", "hi"])
+    assert "missing:img" in str(exc_info.value)
+
+    monkeypatch.setattr(docker_mod, "image_exists", lambda _name: True)
+
+    def raise_oserror(*_a: object, **_kw: object) -> object:
+        raise OSError("cannot exec docker")
+
+    monkeypatch.setattr(subprocess, "Popen", raise_oserror)
+    with pytest.raises(SandboxError, match="harness image build"):
+        runner.run(["echo", "hi"])
+
+
+def test_timeout_cleanup_calls_kill_and_rm(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    runner = DockerRunner(tmp_path, image="img:1")
+    monkeypatch.setattr(docker_mod, "docker_available", lambda: True)
+    monkeypatch.setattr(docker_mod, "image_exists", lambda _name: True)
+
+    cleanup_cmds: list[list[str]] = []
+
+    class FakeProc:
+        def __init__(self) -> None:
+            self.returncode: int | None = None
+            self.stdout = None
+            self.stderr = None
+            self.killed = False
+            self._calls = 0
+
+        def communicate(self, timeout: float | None = None) -> tuple[bytes, bytes]:
+            self._calls += 1
+            if self._calls == 1:
+                raise subprocess.TimeoutExpired(["docker"], timeout or 1, output=b"partial")
+            raise subprocess.TimeoutExpired(["docker"], timeout or 1)
+
+        def kill(self) -> None:
+            self.killed = True
+
+        def wait(self, timeout: float | None = None) -> int:
+            return -9
+
+    fake_proc = FakeProc()
+    monkeypatch.setattr(subprocess, "Popen", lambda *_a, **_kw: fake_proc)
+
+    def fake_run(cmd: list[str], **_kw: object) -> subprocess.CompletedProcess[bytes]:
+        cleanup_cmds.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, b"", b"")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+
+    res = runner.run(["sleep", "60"], timeout_s=0.5)
+    assert res.timed_out is True
+    assert res.exit_code == -1
+    assert res.stdout == "partial"
+    assert fake_proc.killed is True
+    assert any(cmd[:2] == ["docker", "kill"] for cmd in cleanup_cmds)
+    assert any(cmd[:3] == ["docker", "rm", "-f"] for cmd in cleanup_cmds)
+
+
+@pytest.mark.docker
+def test_container_imports_four_tools(tmp_path: Path) -> None:
+    runner = DockerRunner(tmp_path)
+    res = runner.run(["python", "-c", "import atheris, hypothesis, pytest, mypy; print('ok')"])
+    assert res.exit_code == 0, res.stderr
+    assert res.timed_out is False
+    assert res.stdout.strip() == "ok"
+
+
+@pytest.mark.docker
+def test_container_no_network_by_default(tmp_path: Path) -> None:
+    runner = DockerRunner(tmp_path)
+    script = "import socket; s = socket.create_connection(('1.1.1.1', 80), timeout=3); s.close()"
+    res = runner.run(["python", "-c", script], timeout_s=15.0)
+    assert res.timed_out is False
+    assert res.exit_code != 0
+
+
+@pytest.mark.docker
+def test_container_timeout_kills_and_removes_container(tmp_path: Path) -> None:
+    runner = DockerRunner(tmp_path)
+    res = runner.run(["python", "-c", "import time; time.sleep(60)"], timeout_s=2.0)
+    assert res.timed_out is True
+    assert res.exit_code == -1
+    assert res.duration_s < 15.0
+
+    ps = subprocess.run(
+        [
+            "docker",
+            "ps",
+            "-a",
+            "--filter",
+            f"name={runner.name_prefix}",
+            "--format",
+            "{{.Names}}",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=15,
+        check=True,
+    )
+    leftover = [line.strip() for line in ps.stdout.splitlines() if line.strip()]
+    assert leftover == []
+
+
+@pytest.mark.docker
+def test_container_memory_limit_kills_allocation(tmp_path: Path) -> None:
+    runner = DockerRunner(tmp_path, memory_mb=64)
+    script = (
+        "chunks = []\n"
+        "for _ in range(30):\n"
+        "    chunks.append(bytearray(b'x' * (10 * 1024 * 1024)))\n"
+        "print(len(chunks))\n"
+    )
+    res = runner.run(["python", "-c", script], timeout_s=30.0)
+    assert res.timed_out is False
+    assert res.exit_code != 0
+
+
+@pytest.mark.docker
+def test_container_workspace_mount_and_host_delete(tmp_path: Path) -> None:
+    sub = tmp_path / "subdir"
+    sub.mkdir()
+    runner = DockerRunner(tmp_path)
+
+    write_cmd = (
+        "from pathlib import Path; Path('created.txt').write_text('hello host', encoding='utf-8')"
+    )
+    res = runner.run(["python", "-c", write_cmd])
+    assert res.exit_code == 0, res.stderr
+    created = tmp_path / "created.txt"
+    assert created.read_text(encoding="utf-8") == "hello host"
+    created.unlink()
+    assert not created.exists()
+
+    res_sub = runner.run(
+        [
+            "python",
+            "-c",
+            "from pathlib import Path; Path('nested.txt').write_text('in sub', encoding='utf-8')",
+        ],
+        cwd="subdir",
+    )
+    assert res_sub.exit_code == 0, res_sub.stderr
+    nested = sub / "nested.txt"
+    assert nested.read_text(encoding="utf-8") == "in sub"
+    nested.unlink()
+    assert not nested.exists()
+
+
+@pytest.mark.docker
+def test_container_runs_as_agent_and_cannot_write_etc(tmp_path: Path) -> None:
+    runner = DockerRunner(tmp_path)
+
+    who = runner.run(["whoami"])
+    assert who.exit_code == 0, who.stderr
+    assert who.stdout.strip() == "agent"
+
+    etc = runner.run(["python", "-c", "open('/etc/harness_write_test', 'w').write('nope')"])
+    assert etc.timed_out is False
+    assert etc.exit_code != 0
+
+
+@pytest.mark.docker
+def test_container_env_isolation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HARNESS_HOST_SECRET_DO_NOT_LEAK", "top-secret-value")
+    runner = DockerRunner(tmp_path)
+    script = (
+        "import os; print(os.environ.get('A'), os.environ.get('HARNESS_HOST_SECRET_DO_NOT_LEAK'))"
+    )
+    res = runner.run(["python", "-c", script], env={"A": "1"})
+    assert res.exit_code == 0, res.stderr
+    assert res.stdout.strip() == "1 None"
+
+
+@pytest.mark.docker
+def test_container_output_cap_and_utf8_replace(tmp_path: Path) -> None:
+    runner = DockerRunner(tmp_path)
+    script = "import sys; sys.stdout.buffer.write(b'\\xff' + b'a' * 210000)"
+    res = runner.run(["python", "-c", script])
+    assert res.exit_code == 0, res.stderr
+    assert len(res.stdout) <= MAX_OUTPUT_CHARS
+    assert res.stdout.startswith("\ufffd")
+    assert "[truncated " in res.stdout

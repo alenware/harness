@@ -16,6 +16,14 @@ from pathlib import Path
 from harness import __version__
 from harness.contracts import GateContext, Verdict
 from harness.gates.pipeline import REGISTRY, build_gates, run_gates
+from harness.image import (
+    build_image,
+    check_image,
+    default_docker_context,
+    docker_available,
+    image_exists,
+    image_name,
+)
 from harness.runners.local import LocalRunner
 from harness.tasks import KNOWN_GATES, TaskError, load_task
 
@@ -149,6 +157,84 @@ def _register_gate_subcommand(
     gate.set_defaults(func=_cmd_gate)
 
 
+def _cmd_image_build(args: argparse.Namespace) -> int:
+    name: str = args.image or image_name()
+    context: Path = Path(args.context) if args.context else default_docker_context()
+    if not (context / "Dockerfile").is_file():
+        print(f"Dockerfile not found in {context}", file=sys.stderr)
+        return EXIT_ERROR
+    if not docker_available():
+        print("Docker is not installed or the Docker daemon is not running.", file=sys.stderr)
+        return EXIT_ERROR
+    result = build_image(name, context)
+    if result.timed_out or result.exit_code != 0:
+        detail = result.stderr.strip() or result.stdout.strip() or f"exit code {result.exit_code}"
+        print(f"Failed to build image {name!r}: {detail}", file=sys.stderr)
+        return EXIT_ERROR
+    print(name)
+    return EXIT_OK
+
+
+def _cmd_image_check(args: argparse.Namespace) -> int:
+    name: str = args.image or image_name()
+    if not docker_available():
+        print("Docker is not installed or the Docker daemon is not running.", file=sys.stderr)
+        return EXIT_ERROR
+    if not image_exists(name):
+        print(
+            f"Docker image {name!r} not found. Run `harness image build`.",
+            file=sys.stderr,
+        )
+        return EXIT_ERROR
+    result = check_image(name)
+    if result.timed_out or result.exit_code != 0:
+        detail = result.stderr.strip() or result.stdout.strip() or f"exit code {result.exit_code}"
+        print(f"Image check failed for {name!r}: {detail}", file=sys.stderr)
+        return EXIT_ERROR
+    print(result.stdout.rstrip())
+    return EXIT_OK
+
+
+def _register_image_parser(
+    subparsers: argparse._SubParsersAction[argparse.ArgumentParser],
+) -> None:
+    image_parser = subparsers.add_parser(
+        "image",
+        help="Build and check the gates Docker image.",
+    )
+    image_sub = image_parser.add_subparsers(dest="image_command", metavar="<subcommand>")
+
+    build_parser_cmd = image_sub.add_parser("build", help="Build the gates Docker image.")
+    build_parser_cmd.add_argument(
+        "--image",
+        default=None,
+        help="Image name/tag (defaults to HARNESS_IMAGE or harness-gates:local).",
+    )
+    build_parser_cmd.add_argument(
+        "--context",
+        default=None,
+        help="Path to the Docker build context directory (defaults to docker/).",
+    )
+    build_parser_cmd.set_defaults(func=_cmd_image_build)
+
+    check_parser_cmd = image_sub.add_parser(
+        "check",
+        help="Check that required verification tools work inside the image.",
+    )
+    check_parser_cmd.add_argument(
+        "--image",
+        default=None,
+        help="Image name/tag (defaults to HARNESS_IMAGE or harness-gates:local).",
+    )
+    check_parser_cmd.set_defaults(func=_cmd_image_check)
+
+    def _image_help(_args: argparse.Namespace) -> int:
+        image_parser.print_help()
+        return EXIT_ERROR
+
+    image_parser.set_defaults(func=_image_help)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="harness",
@@ -157,6 +243,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--version", action="version", version=f"harness {__version__}")
     subparsers = parser.add_subparsers(dest="command", metavar="<command>")
     _register_gate_subcommand(subparsers)
+    _register_image_parser(subparsers)
     return parser
 
 
