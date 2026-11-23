@@ -144,3 +144,34 @@ def test_cli_gate_bad_usage_and_missing_paths_return_two(
     with pytest.raises(SystemExit) as exc:
         main(["gate", str(ws), "--task", str(task_dir), "--runner", "docker"])
     assert exc.value.code == EXIT_ERROR
+
+
+def test_cli_gate_only_with_unregistered_known_gate_skips_it_with_note(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    task_dir, ws = _prepare(tmp_path, overlay="oracle")
+
+    code = main(["gate", str(ws), "--task", str(task_dir), "--only", "tests,properties"])
+    out = capsys.readouterr().out
+    assert code == EXIT_OK
+    assert "skipping unregistered gate 'properties'" in out
+    assert "PASS tests " in out
+    assert "PASS protected " not in out
+
+    code_json = main(["gate", str(ws), "--task", str(task_dir), "--only", "fuzz,types", "--json"])
+    captured = capsys.readouterr()
+    assert code_json == EXIT_OK
+    assert [r["gate"] for r in json.loads(captured.out)["results"]] == ["types"]
+    assert captured.err.count("skipping unregistered gate 'fuzz'") == 1
+
+
+def test_cli_gate_only_with_nothing_registered_left_is_error(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    task_dir, ws = _prepare(tmp_path, overlay="oracle")
+
+    code = main(["gate", str(ws), "--task", str(task_dir), "--only", "properties,fuzz"])
+    captured = capsys.readouterr()
+    assert code == EXIT_ERROR
+    assert "skipping unregistered gate 'properties'" in captured.out
+    assert "no task gates matched --only" in captured.err

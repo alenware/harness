@@ -17,7 +17,7 @@ from harness import __version__
 from harness.contracts import GateContext, Verdict
 from harness.gates.pipeline import REGISTRY, build_gates, run_gates
 from harness.runners.local import LocalRunner
-from harness.tasks import TaskError, load_task
+from harness.tasks import KNOWN_GATES, TaskError, load_task
 
 EXIT_OK = 0
 EXIT_FAILED = 1
@@ -64,21 +64,26 @@ def _cmd_gate(args: argparse.Namespace) -> int:
         if not requested:
             print("error: --only must name at least one gate", file=sys.stderr)
             return EXIT_ERROR
-        unknown_req = [name for name in requested if name not in REGISTRY]
+        unknown_req = [name for name in requested if name not in KNOWN_GATES]
         if unknown_req:
             print(
-                f"error: unknown or unregistered gate(s) in --only: {', '.join(unknown_req)}",
+                f"error: unknown gate(s) in --only: {', '.join(unknown_req)}",
                 file=sys.stderr,
             )
             return EXIT_ERROR
-        requested_set = set(requested)
+        # A known gate that a later phase registers (properties, fuzz) is skipped with
+        # a note, whether it comes from --only or from the task's gate order.
+        requested_set = {name for name in requested if name in REGISTRY}
         selected_order: list[str] = []
         note_stream = sys.stderr if as_json else sys.stdout
+        skipped: list[str] = []
+        for name in (*requested, *task.gate_order):
+            if name not in REGISTRY and name not in skipped:
+                skipped.append(name)
+                print(f"note: skipping unregistered gate '{name}'", file=note_stream)
         for name in task.gate_order:
             if name in requested_set:
                 selected_order.append(name)
-            elif name not in REGISTRY:
-                print(f"note: skipping unregistered gate '{name}'", file=note_stream)
         if not selected_order:
             print("error: no task gates matched --only", file=sys.stderr)
             return EXIT_ERROR

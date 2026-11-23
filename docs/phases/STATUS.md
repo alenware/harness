@@ -28,6 +28,7 @@ the code does not say.
 - `LocalRunner` resolves `argv[0]` via `shutil.which(..., path=proc_env["PATH"])` so Windows venv Python wins over base Python under `CreateProcess`.
 - `ProtectedGate` expands `**` / `dir/**` to also glob `dir/**/*` because Python 3.12 `Path.glob("dir/**")` yields directories only; `__pycache__` and `.harness` are ignored.
 - `hidden_copy` removes `.harness/` when empty, so nested `hidden_copy` calls (phase 3 fuzz + properties) leave no `.harness/` behind.
+- `--only` naming a known but unregistered gate (`properties`, `fuzz`) skips it with a note; an unknown name is exit 2, and so is a selection left with no registered gate. Moot once phase 3 registers both.
 - `harness gate` currently accepts `--runner local` only; phase 2 or phase 3 should wire `--runner docker` into `_cmd_gate`.
 
 ### Phase 0
