@@ -25,8 +25,8 @@ def _setup(tmp_path: Path, *, overlay: str | None = None) -> GateContext:
     return GateContext(task=task, workspace=ws, runner=LocalRunner(ws))
 
 
-def test_registry_has_phase1_gates() -> None:
-    assert set(REGISTRY) >= {"protected", "tests", "types"}
+def test_registry_has_all_five_gates() -> None:
+    assert set(REGISTRY) == {"protected", "tests", "types", "properties", "fuzz"}
 
 
 def test_build_gates_follows_order_and_rejects_unregistered(tmp_path: Path) -> None:
@@ -34,8 +34,19 @@ def test_build_gates_follows_order_and_rejects_unregistered(tmp_path: Path) -> N
     gates = build_gates(ctx.task)
     assert [g.name for g in gates] == ["protected", "tests", "types"]
 
-    unregistered = dataclasses.replace(ctx.task, gate_order=("protected", "properties"))
-    with pytest.raises(KeyError, match="properties"):
+    all_five = dataclasses.replace(
+        ctx.task, gate_order=("protected", "tests", "types", "properties", "fuzz")
+    )
+    assert [g.name for g in build_gates(all_five)] == [
+        "protected",
+        "tests",
+        "types",
+        "properties",
+        "fuzz",
+    ]
+
+    unregistered = dataclasses.replace(ctx.task, gate_order=("protected", "nonexistent"))
+    with pytest.raises(KeyError, match="nonexistent"):
         build_gates(unregistered)
 
 

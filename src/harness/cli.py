@@ -14,7 +14,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from harness import __version__
-from harness.contracts import GateContext, Verdict
+from harness.contracts import GateContext, Runner, Verdict
 from harness.gates.pipeline import REGISTRY, build_gates, run_gates
 from harness.image import (
     build_image,
@@ -24,6 +24,7 @@ from harness.image import (
     image_exists,
     image_name,
 )
+from harness.runners.docker import DockerRunner
 from harness.runners.local import LocalRunner
 from harness.tasks import KNOWN_GATES, TaskError, load_task
 
@@ -107,7 +108,7 @@ def _cmd_gate(args: argparse.Namespace) -> int:
         print("error: task configures no gates", file=sys.stderr)
         return EXIT_ERROR
 
-    runner = LocalRunner(workspace)
+    runner: Runner = DockerRunner(workspace) if args.runner == "docker" else LocalRunner(workspace)
     ctx = GateContext(task=task, workspace=workspace, runner=runner)
     verdict = run_gates(ctx, gates)
 
@@ -139,7 +140,7 @@ def _register_gate_subcommand(
     gate.add_argument("--task", type=Path, required=True, help="Path to the task directory.")
     gate.add_argument(
         "--runner",
-        choices=("local",),
+        choices=("local", "docker"),
         default="local",
         help="Runner backend to execute commands (default: local).",
     )
