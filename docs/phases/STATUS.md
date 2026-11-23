@@ -29,6 +29,8 @@ the code does not say.
 - Phase 1 was not merged on `main` when phase 2 was built: **phase 3 must add `--runner docker` to `harness gate`**.
 - `harness image build` and `harness image check` default to `HARNESS_IMAGE` or `harness-gates:local` and use `docker/` as context.
 - Known debt (accepted): Docker readiness checks (`docker info`, `docker image inspect`) run before the per-run timeout clock starts, so a slow daemon can push a `timeout_s=2` run past 15 s.
+- Known debt (accepted): timeout cleanup caps each step at 1.5 s, so with a stalled `docker kill` a slow `docker rm -f` can be skipped and leave a `harness-run-*` container behind.
+- Known debt (accepted): the saved ACL is kept per path in-process after a restore that ran out of time; if the workspace is replaced at the same path, a later run can restore the old ACL onto the new directory.
 
 ### Phase 1
 
