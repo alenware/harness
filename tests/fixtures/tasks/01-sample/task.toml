@@ -1,0 +1,15 @@
+id = "01-sample"
+title = "Clamp a number to an inclusive range"
+
+[workspace]
+protected = ["tests/**", "pyproject.toml"]
+source_paths = ["src"]
+
+[gates]
+order = ["protected", "tests", "types"]
+
+[limits]
+max_steps = 10
+max_seconds = 120
+max_cost_usd = 0.0
+max_gate_rounds = 2
