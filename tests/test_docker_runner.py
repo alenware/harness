@@ -372,169 +372,146 @@ def test_container_output_cap_and_utf8_replace(tmp_path: Path) -> None:
     assert "[truncated " in res.stdout
 
 
-class _FakePerms:
-    """Records permission changes made by the DockerRunner mount helpers."""
+class _FakeAcl:
+    """Stands in for getfacl/setfacl and the directory owner in the mount helpers."""
 
-    def __init__(self, owner: int, mode: int, acl_ok: bool) -> None:
+    def __init__(self, owner: int, getfacl_ok: bool = True, setfacl_ok: bool = True) -> None:
         self.owner = owner
-        self.mode = mode
-        self.acl_ok = acl_ok
-        self.acl_calls: list[list[str]] = []
-        self.modes: list[tuple[str, int]] = []
+        self.getfacl_ok = getfacl_ok
+        self.setfacl_ok = setfacl_ok
+        self.calls: list[tuple[list[str], str | None]] = []
 
     def install(self, monkeypatch: pytest.MonkeyPatch, host_uid: int) -> None:
         monkeypatch.setattr(os, "geteuid", lambda: host_uid, raising=False)
-        monkeypatch.setattr(docker_mod, "_owner_and_mode", lambda d: (self.owner, self.mode))
-        monkeypatch.setattr(docker_mod, "_setfacl", self._setfacl)
-        monkeypatch.setattr(docker_mod, "_set_mode", self._set_mode)
+        monkeypatch.setattr(docker_mod, "_owner", lambda d: self.owner)
+        monkeypatch.setattr(docker_mod, "_acl_tool", self._acl_tool)
 
-    def _setfacl(self, args: list[str]) -> bool:
-        self.acl_calls.append(list(args))
-        return self.acl_ok
-
-    def _set_mode(self, directory: Path, mode: int) -> None:
-        self.modes.append((directory.name, mode))
+    def _acl_tool(self, argv: list[str], stdin: str | None = None) -> str | None:
+        self.calls.append((list(argv), stdin))
+        if argv[0] == "getfacl":
+            return f"# file: {argv[-1]}\nuser::rwx\n" if self.getfacl_ok else None
+        return "" if self.setfacl_ok else None
 
 
 def test_write_access_noop_when_host_uid_is_container_uid(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    perms = _FakePerms(owner=1000, mode=0o700, acl_ok=True)
-    perms.install(monkeypatch, host_uid=1000)
+    acl = _FakeAcl(owner=1000)
+    acl.install(monkeypatch, host_uid=1000)
     with docker_mod._container_write_access(tmp_path, "."):
         pass
-    assert perms.acl_calls == []
-    assert perms.modes == []
+    assert acl.calls == []
 
 
 def test_write_access_noop_without_geteuid(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    perms = _FakePerms(owner=1001, mode=0o700, acl_ok=True)
-    perms.install(monkeypatch, host_uid=1001)
+    acl = _FakeAcl(owner=1001)
+    acl.install(monkeypatch, host_uid=1001)
     monkeypatch.delattr(os, "geteuid", raising=False)
     with docker_mod._container_write_access(tmp_path, "."):
         pass
-    assert perms.acl_calls == []
-    assert perms.modes == []
+    assert acl.calls == []
 
 
-def test_write_access_uses_acl_for_uid_1000_only_and_removes_it(
+def test_write_access_grants_uid_1000_and_restores_saved_acl(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     (tmp_path / "sub").mkdir()
-    perms = _FakePerms(owner=1001, mode=0o700, acl_ok=True)
-    perms.install(monkeypatch, host_uid=1001)
+    acl = _FakeAcl(owner=1001)
+    acl.install(monkeypatch, host_uid=1001)
     with docker_mod._container_write_access(tmp_path, "sub"):
-        assert len(perms.acl_calls) == 2
-    grants, removals = perms.acl_calls[:2], perms.acl_calls[2:]
-    for call, target in zip(grants, [tmp_path, tmp_path / "sub"], strict=True):
-        assert call == ["-m", "u:1000:rwx,d:u:1000:rwx,d:u:1001:rwx", str(target)]
-    assert [c[:2] for c in removals] == [["-x", "u:1000,d:u:1000,d:u:1001"]] * 2
-    assert {c[2] for c in removals} == {str(tmp_path), str(tmp_path / "sub")}
-    assert perms.modes == []
+        assert len(acl.calls) == 4
+    root, sub = str(tmp_path), str(tmp_path / "sub")
+    assert acl.calls[:4] == [
+        (["getfacl", "--absolute-names", root], None),
+        (["setfacl", "-m", "u:1000:rwx,d:u:1000:rwx,d:u:1001:rwx", root], None),
+        (["getfacl", "--absolute-names", sub], None),
+        (["setfacl", "-m", "u:1000:rwx,d:u:1000:rwx,d:u:1001:rwx", sub], None),
+    ]
+    # Restore in reverse order, each from the exact ACL saved for that directory.
+    assert acl.calls[4:] == [
+        (["setfacl", "--restore=-"], f"# file: {sub}\nuser::rwx\n"),
+        (["setfacl", "--restore=-"], f"# file: {root}\nuser::rwx\n"),
+    ]
 
 
-def test_write_access_falls_back_to_temporary_mode_and_restores_it(
+def test_write_access_restores_acl_when_run_raises(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    perms = _FakePerms(owner=1001, mode=0o700, acl_ok=False)
-    perms.install(monkeypatch, host_uid=1001)
-    with docker_mod._container_write_access(tmp_path, "."):
-        assert perms.modes == [(tmp_path.name, 0o707)]
-    assert perms.modes == [(tmp_path.name, 0o707), (tmp_path.name, 0o700)]
-
-
-def test_write_access_restores_mode_when_run_raises(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    perms = _FakePerms(owner=1001, mode=0o750, acl_ok=False)
-    perms.install(monkeypatch, host_uid=1001)
+    acl = _FakeAcl(owner=1001)
+    acl.install(monkeypatch, host_uid=1001)
     with pytest.raises(RuntimeError), docker_mod._container_write_access(tmp_path, "."):
         raise RuntimeError("boom")
-    assert perms.modes[-1] == (tmp_path.name, 0o750)
+    assert acl.calls[-1][0] == ["setfacl", "--restore=-"]
 
 
 def test_write_access_skips_dirs_owned_by_someone_else(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    perms = _FakePerms(owner=0, mode=0o700, acl_ok=True)
-    perms.install(monkeypatch, host_uid=1001)
+    acl = _FakeAcl(owner=0)
+    acl.install(monkeypatch, host_uid=1001)
     with docker_mod._container_write_access(tmp_path, "."):
         pass
-    assert perms.acl_calls == []
-    assert perms.modes == []
+    assert acl.calls == []
 
 
-def test_write_access_leaves_already_open_dir_alone(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(("getfacl_ok", "setfacl_ok"), [(False, True), (True, False)])
+def test_write_access_without_acl_support_raises_and_never_opens_to_others(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, getfacl_ok: bool, setfacl_ok: bool
 ) -> None:
-    perms = _FakePerms(owner=1001, mode=0o777, acl_ok=False)
-    perms.install(monkeypatch, host_uid=1001)
-    with docker_mod._container_write_access(tmp_path, "."):
-        pass
-    assert perms.modes == []
-
-
-def test_write_access_raises_sandbox_error_when_grant_fails(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    perms = _FakePerms(owner=1001, mode=0o700, acl_ok=False)
-    perms.install(monkeypatch, host_uid=1001)
-
-    def fail(directory: Path, mode: int) -> None:
-        raise PermissionError("denied")
-
-    monkeypatch.setattr(docker_mod, "_set_mode", fail)
+    acl = _FakeAcl(owner=1001, getfacl_ok=getfacl_ok, setfacl_ok=setfacl_ok)
+    acl.install(monkeypatch, host_uid=1001)
+    mode_before = tmp_path.stat().st_mode
     with (
-        pytest.raises(SandboxError, match="write access"),
+        pytest.raises(SandboxError, match="install the `acl` package"),
         docker_mod._container_write_access(tmp_path, "."),
     ):
         pass
+    assert tmp_path.stat().st_mode == mode_before
 
 
-def test_write_access_raises_sandbox_error_when_stat_fails(
+def test_write_access_raises_sandbox_error_when_owner_unreadable(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(os, "geteuid", lambda: 1001, raising=False)
 
-    def fail(directory: Path) -> tuple[int, int]:
+    def fail(directory: Path) -> int:
         raise OSError("gone")
 
-    monkeypatch.setattr(docker_mod, "_owner_and_mode", fail)
+    monkeypatch.setattr(docker_mod, "_owner", fail)
     with (
-        pytest.raises(SandboxError, match="Cannot read permissions"),
+        pytest.raises(SandboxError, match="Cannot read the owner"),
         docker_mod._container_write_access(tmp_path, "."),
     ):
         pass
 
 
-def test_setfacl_missing_or_failing_returns_false(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_acl_tool_missing_failing_or_ok(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(shutil, "which", lambda name: None)
-    assert docker_mod._setfacl(["-m", "u:1000:rwx", "x"]) is False
+    assert docker_mod._acl_tool(["setfacl", "-m", "u:1000:rwx", "x"]) is None
 
-    monkeypatch.setattr(shutil, "which", lambda name: "/usr/bin/setfacl")
-    seen: list[list[str]] = []
+    monkeypatch.setattr(shutil, "which", lambda name: f"/usr/bin/{name}")
+    seen: list[tuple[list[str], object]] = []
 
-    def fake_run(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[bytes]:
-        seen.append(argv)
-        return subprocess.CompletedProcess(argv, 1 if "bad" in argv else 0)
+    def fake_run(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        seen.append((argv, kwargs.get("input")))
+        return subprocess.CompletedProcess(argv, 1 if "bad" in argv else 0, stdout="acl\n")
 
     monkeypatch.setattr(subprocess, "run", fake_run)
-    assert docker_mod._setfacl(["-m", "u:1000:rwx", "ok"]) is True
-    assert docker_mod._setfacl(["-m", "u:1000:rwx", "bad"]) is False
-    assert seen[0] == ["/usr/bin/setfacl", "-m", "u:1000:rwx", "ok"]
+    assert docker_mod._acl_tool(["getfacl", "ok"]) == "acl\n"
+    assert docker_mod._acl_tool(["setfacl", "--restore=-"], stdin="saved") == "acl\n"
+    assert docker_mod._acl_tool(["setfacl", "bad"]) is None
+    assert seen[0] == (["/usr/bin/getfacl", "ok"], None)
+    assert seen[1] == (["/usr/bin/setfacl", "--restore=-"], "saved")
 
-    def raise_os(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[bytes]:
+    def raise_os(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
         raise OSError("no exec")
 
     monkeypatch.setattr(subprocess, "run", raise_os)
-    assert docker_mod._setfacl(["-m", "u:1000:rwx", "ok"]) is False
+    assert docker_mod._acl_tool(["getfacl", "ok"]) is None
 
 
-def test_owner_and_mode_and_set_mode_on_real_dir(tmp_path: Path) -> None:
-    owner, mode = docker_mod._owner_and_mode(tmp_path)
-    assert isinstance(owner, int)
-    docker_mod._set_mode(tmp_path, mode)
-    assert docker_mod._owner_and_mode(tmp_path)[1] == mode
+def test_owner_of_real_dir(tmp_path: Path) -> None:
+    assert docker_mod._owner(tmp_path) == tmp_path.stat().st_uid
 
 
 @pytest.mark.docker

@@ -25,7 +25,7 @@ the code does not say.
 
 - Base image `python:3.12-slim` is pinned by multi-arch OCI digest (`python:3.12.16-slim-trixie`) with `pytest==9.2.0`, `hypothesis==6.170.17`, `atheris==3.1.0`, `mypy==2.4.1`; build context is `docker/`.
 - `DockerRunner` exports `SandboxError`, `CONTAINER_NAME_PREFIX` (`"harness-run-"`), `build_docker_argv`, `format_host_path`, `resolve_container_cwd`, and `cap_output`.
-- On POSIX hosts with `euid != 1000` (such as `ubuntu-latest` uid 1001), `DockerRunner` grants uid `1000` write access to the mounted dirs it owns only for one run: a `setfacl` entry for uid 1000 (plus default entries so the host can delete container-made dirs), or temporary `o+rwx` if ACLs are unavailable. Both are undone after the run.
+- On Linux hosts with `euid != 1000` (such as `ubuntu-latest` uid 1001), `DockerRunner` needs the `acl` package: per run it saves each owned mount dir's ACL (`getfacl`), adds entries for uid 1000 and the host uid only (`setfacl`), and restores the saved ACL after. Without ACLs it raises `SandboxError`; there is no `o+rwx` fallback.
 - Phase 1 was not merged on `main` when phase 2 was built: **phase 3 must add `--runner docker` to `harness gate`**.
 - `harness image build` and `harness image check` default to `HARNESS_IMAGE` or `harness-gates:local` and use `docker/` as context.
 

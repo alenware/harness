@@ -5,7 +5,6 @@ from __future__ import annotations
 import contextlib
 import os
 import shutil
-import stat
 import subprocess
 import time
 import uuid
@@ -180,31 +179,27 @@ def _mount_dirs(workspace: Path, cwd: str) -> list[Path]:
     return dirs
 
 
-def _owner_and_mode(directory: Path) -> tuple[int, int]:
-    st = directory.stat()
-    return st.st_uid, stat.S_IMODE(st.st_mode)
+def _owner(directory: Path) -> int:
+    return directory.stat().st_uid
 
 
-def _set_mode(directory: Path, mode: int) -> None:
-    directory.chmod(mode)
-
-
-def _setfacl(args: Sequence[str]) -> bool:
-    """Run ``setfacl`` with ``args``; return False if it is missing or fails."""
-    exe = shutil.which("setfacl")
+def _acl_tool(argv: Sequence[str], stdin: str | None = None) -> str | None:
+    """Run ``getfacl``/``setfacl``; return stdout, or None if it is missing or fails."""
+    exe = shutil.which(argv[0])
     if exe is None:
-        return False
+        return None
     try:
         proc = subprocess.run(
-            [exe, *args],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
+            [exe, *argv[1:]],
+            input=stdin,
+            capture_output=True,
+            text=True,
             timeout=_CLEANUP_TIMEOUT_S,
             check=False,
         )
     except (OSError, subprocess.TimeoutExpired):
-        return False
-    return proc.returncode == 0
+        return None
+    return proc.stdout if proc.returncode == 0 else None
 
 
 def _acl_entries(host_uid: int) -> str:
@@ -213,18 +208,14 @@ def _acl_entries(host_uid: int) -> str:
     return f"u:{CONTAINER_UID}:rwx,d:u:{CONTAINER_UID}:rwx,d:u:{host_uid}:rwx"
 
 
-def _acl_removal(host_uid: int) -> str:
-    return f"u:{CONTAINER_UID},d:u:{CONTAINER_UID},d:u:{host_uid}"
-
-
 @contextlib.contextmanager
 def _container_write_access(workspace: Path, cwd: str) -> Iterator[None]:
     """Let container uid 1000 write into the mount for the duration of one run.
 
     Only needed on POSIX hosts whose uid is not 1000 (for example GitHub Actions,
-    uid 1001). Prefers a POSIX ACL entry that names uid 1000 alone; if ACLs are not
-    available, adds o+rwx. Either grant is removed when the run ends. Directories the
-    host user does not own are left alone.
+    uid 1001). Adds POSIX ACL entries that name uid 1000 and the host uid only, and
+    restores the directory's original ACL when the run ends. Directories the host
+    user does not own are left alone.
     """
     geteuid = getattr(os, "geteuid", None)
     if not callable(geteuid) or geteuid() == CONTAINER_UID:
@@ -244,35 +235,32 @@ def _container_write_access(workspace: Path, cwd: str) -> Iterator[None]:
 def _grant_dir(directory: Path, host_uid: int) -> Callable[[], None]:
     """Grant uid 1000 write access to ``directory``; return a function that undoes it."""
     try:
-        owner, mode = _owner_and_mode(directory)
+        owner = _owner(directory)
     except OSError as exc:
-        raise SandboxError(f"Cannot read permissions of {directory}: {exc}") from exc
+        raise SandboxError(f"Cannot read the owner of {directory}: {exc}") from exc
     if owner != host_uid:
         return _noop
 
-    if _setfacl(["-m", _acl_entries(host_uid), str(directory)]):
-
-        def remove_acl() -> None:
-            # The command may have deleted the directory; nothing left to undo then.
-            _setfacl(["-x", _acl_removal(host_uid), str(directory)])
-
-        return remove_acl
-
-    if (mode & 0o007) == 0o007:
-        return _noop
-    try:
-        _set_mode(directory, mode | 0o007)
-    except OSError as exc:
+    # No o+rwx fallback: it would open the workspace to every local user, and the host
+    # still could not delete directories the container creates.
+    saved = _acl_tool(["getfacl", "--absolute-names", str(directory)])
+    if (
+        saved is None
+        or _acl_tool(["setfacl", "-m", _acl_entries(host_uid), str(directory)]) is None
+    ):
         raise SandboxError(
-            f"Cannot give the container user write access to {directory}: {exc}"
-        ) from exc
+            f"Cannot give the container user (uid {CONTAINER_UID}) write access to {directory}. "
+            f"On a Linux host whose uid is not {CONTAINER_UID}, the Docker runner needs "
+            "POSIX ACLs: install the `acl` package (getfacl, setfacl) on a filesystem "
+            "that supports them."
+        )
 
-    def restore_mode() -> None:
-        # The command may have deleted the directory; nothing left to undo then.
-        with contextlib.suppress(OSError):
-            _set_mode(directory, mode)
+    def restore_acl() -> None:
+        # Puts back the exact ACL saved above. If the command deleted the directory,
+        # this fails and there is nothing left to undo.
+        _acl_tool(["setfacl", "--restore=-"], stdin=saved)
 
-    return restore_mode
+    return restore_acl
 
 
 def _noop() -> None:
