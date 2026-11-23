@@ -8,7 +8,7 @@ true when the PR merges.
 |---|---|---|---|---|---|
 | 0 Scaffold and contracts | merged | Claude Fable 5.2 (Claude Code) | — | initial commit | — |
 | 1 Gate core | merged | Gemini 4 Neon (Antigravity) | GPT gpt-6.2-sol (Codex) | #2 | — |
-| 2 Docker sandbox | not started | | | | |
+| 2 Docker sandbox | merged | Gemini 4 Neon (Antigravity) | GPT gpt-6.2-sol (Codex) | #4 | — (Docker Desktop check done by the human on 2026-11-23: `harness image build` ok, `pytest -m docker` 10 passed) |
 | 3 Property and fuzz gates | not started | | | | |
 | 4 Tasks and trial loop | not started | | | | |
 | 5 Native backend | not started | | | | |
@@ -20,6 +20,17 @@ true when the PR merges.
 
 Newest first. Ten lines or less per phase: what the next builder must know that
 the code does not say.
+
+### Phase 2
+
+- Base image `python:3.12-slim` is pinned by multi-arch OCI digest (`python:3.12.16-slim-trixie`) with `pytest==9.2.0`, `hypothesis==6.170.17`, `atheris==3.1.0`, `mypy==2.4.1`; build context is `docker/`.
+- `DockerRunner` exports `SandboxError`, `CONTAINER_NAME_PREFIX` (`"harness-run-"`), `build_docker_argv`, `format_host_path`, `resolve_container_cwd`, and `cap_output`.
+- On Linux hosts with `euid != 1000` (such as `ubuntu-latest` uid 1001), `DockerRunner` needs the `acl` package: per run it saves each owned mount dir's ACL (`getfacl`), adds entries for uid 1000 and the host uid only (`setfacl`), and restores the saved ACL after. Without ACLs it raises `SandboxError`; there is no `o+rwx` fallback.
+- Phase 1 was not merged on `main` when phase 2 was built: **phase 3 must add `--runner docker` to `harness gate`**.
+- `harness image build` and `harness image check` default to `HARNESS_IMAGE` or `harness-gates:local` and use `docker/` as context.
+- Known debt (accepted): Docker readiness checks (`docker info`, `docker image inspect`) run before the per-run timeout clock starts, so a slow daemon can push a `timeout_s=2` run past 15 s.
+- Known debt (accepted): timeout cleanup caps each step at 1.5 s, so with a stalled `docker kill` a slow `docker rm -f` can be skipped and leave a `harness-run-*` container behind.
+- Known debt (accepted): the saved ACL is kept per path in-process after a restore that ran out of time; if the workspace is replaced at the same path, a later run can restore the old ACL onto the new directory.
 
 ### Phase 1
 
