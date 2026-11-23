@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import contextlib
 import os
+import shutil
 import stat
 import subprocess
 import time
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
 
 from harness.contracts import CommandResult
@@ -168,25 +169,114 @@ def build_docker_argv(
     return cmd
 
 
-def _ensure_posix_mount_writable(workspace: Path, cwd: str) -> None:
-    """Allow container uid 1000 to write into host dirs created by another uid on Linux."""
-    geteuid = getattr(os, "geteuid", None)
-    if not callable(geteuid) or geteuid() == CONTAINER_UID:
-        return
-    # On Linux hosts whose uid differs from 1000 (e.g. GitHub Actions uid 1001),
-    # uid 1000 needs write/exec on the mounted directory to create files, while the
-    # host user retains ownership of the directory so it can still delete those files.
-    candidates = [workspace]
+def _mount_dirs(workspace: Path, cwd: str) -> list[Path]:
+    """Return the mounted workspace and, if it exists, the run's cwd inside it."""
+    dirs = [workspace]
     rel_parts = [p for p in cwd.replace("\\", "/").split("/") if p not in ("", ".")]
     if rel_parts:
         sub = workspace.joinpath(*rel_parts)
         if sub.is_dir():
-            candidates.append(sub)
-    for directory in candidates:
+            dirs.append(sub)
+    return dirs
+
+
+def _owner_and_mode(directory: Path) -> tuple[int, int]:
+    st = directory.stat()
+    return st.st_uid, stat.S_IMODE(st.st_mode)
+
+
+def _set_mode(directory: Path, mode: int) -> None:
+    directory.chmod(mode)
+
+
+def _setfacl(args: Sequence[str]) -> bool:
+    """Run ``setfacl`` with ``args``; return False if it is missing or fails."""
+    exe = shutil.which("setfacl")
+    if exe is None:
+        return False
+    try:
+        proc = subprocess.run(
+            [exe, *args],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=_CLEANUP_TIMEOUT_S,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return proc.returncode == 0
+
+
+def _acl_entries(host_uid: int) -> str:
+    # Access entry: container uid 1000 may write. Default entries: directories the
+    # container creates inherit write access for the host uid, so the host can delete them.
+    return f"u:{CONTAINER_UID}:rwx,d:u:{CONTAINER_UID}:rwx,d:u:{host_uid}:rwx"
+
+
+def _acl_removal(host_uid: int) -> str:
+    return f"u:{CONTAINER_UID},d:u:{CONTAINER_UID},d:u:{host_uid}"
+
+
+@contextlib.contextmanager
+def _container_write_access(workspace: Path, cwd: str) -> Iterator[None]:
+    """Let container uid 1000 write into the mount for the duration of one run.
+
+    Only needed on POSIX hosts whose uid is not 1000 (for example GitHub Actions,
+    uid 1001). Prefers a POSIX ACL entry that names uid 1000 alone; if ACLs are not
+    available, adds o+rwx. Either grant is removed when the run ends. Directories the
+    host user does not own are left alone.
+    """
+    geteuid = getattr(os, "geteuid", None)
+    if not callable(geteuid) or geteuid() == CONTAINER_UID:
+        yield
+        return
+    host_uid = int(geteuid())
+    restores: list[Callable[[], None]] = []
+    try:
+        for directory in _mount_dirs(workspace, cwd):
+            restores.append(_grant_dir(directory, host_uid))
+        yield
+    finally:
+        for restore in reversed(restores):
+            restore()
+
+
+def _grant_dir(directory: Path, host_uid: int) -> Callable[[], None]:
+    """Grant uid 1000 write access to ``directory``; return a function that undoes it."""
+    try:
+        owner, mode = _owner_and_mode(directory)
+    except OSError as exc:
+        raise SandboxError(f"Cannot read permissions of {directory}: {exc}") from exc
+    if owner != host_uid:
+        return _noop
+
+    if _setfacl(["-m", _acl_entries(host_uid), str(directory)]):
+
+        def remove_acl() -> None:
+            # The command may have deleted the directory; nothing left to undo then.
+            _setfacl(["-x", _acl_removal(host_uid), str(directory)])
+
+        return remove_acl
+
+    if (mode & 0o007) == 0o007:
+        return _noop
+    try:
+        _set_mode(directory, mode | 0o007)
+    except OSError as exc:
+        raise SandboxError(
+            f"Cannot give the container user write access to {directory}: {exc}"
+        ) from exc
+
+    def restore_mode() -> None:
+        # The command may have deleted the directory; nothing left to undo then.
         with contextlib.suppress(OSError):
-            mode = stat.S_IMODE(directory.stat().st_mode)
-            if (mode & 0o007) != 0o007:
-                directory.chmod(mode | 0o007)
+            _set_mode(directory, mode)
+
+    return restore_mode
+
+
+def _noop() -> None:
+    return None
 
 
 def _kill_and_remove_container(container_name: str) -> None:
@@ -299,8 +389,16 @@ class DockerRunner:
             container_name=container_name,
         )
         self._ensure_ready()
-        _ensure_posix_mount_writable(self._workspace, cwd)
+        with _container_write_access(self._workspace, cwd):
+            return self._run_container(cmd, docker_argv, container_name, timeout_s)
 
+    def _run_container(
+        self,
+        cmd: tuple[str, ...],
+        docker_argv: list[str],
+        container_name: str,
+        timeout_s: float,
+    ) -> CommandResult:
         start = time.monotonic()
         try:
             proc = subprocess.Popen(
