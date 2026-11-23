@@ -3,11 +3,13 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import time
+from collections.abc import Mapping, Sequence
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
 import pytest
 
-from harness.contracts import Runner
+from harness.contracts import CommandResult, Runner
 from harness.runners import docker as docker_mod
 from harness.runners.docker import (
     CONTAINER_NAME_PREFIX,
@@ -241,9 +243,197 @@ def test_timeout_cleanup_calls_kill_and_rm(tmp_path: Path, monkeypatch: pytest.M
     assert res.timed_out is True
     assert res.exit_code == -1
     assert res.stdout == "partial"
+    assert res.stderr == ""
     assert fake_proc.killed is True
     assert any(cmd[:2] == ["docker", "kill"] for cmd in cleanup_cmds)
     assert any(cmd[:3] == ["docker", "rm", "-f"] for cmd in cleanup_cmds)
+
+
+def test_timeout_cleanup_bounded_under_stalled_daemon(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runner = DockerRunner(tmp_path, image="img:1")
+    monkeypatch.setattr(docker_mod, "docker_available", lambda: True)
+    monkeypatch.setattr(docker_mod, "image_exists", lambda _name: True)
+
+    clock = 100.0
+
+    def fake_monotonic() -> float:
+        return clock
+
+    monkeypatch.setattr(time, "monotonic", fake_monotonic)
+
+    class StalledProc:
+        def __init__(self) -> None:
+            self.returncode: int | None = None
+            self.stdout = None
+            self.stderr = None
+            self.killed = False
+
+        def communicate(self, timeout: float | None = None) -> tuple[bytes, bytes]:
+            nonlocal clock
+            assert timeout is not None
+            clock += timeout
+            raise subprocess.TimeoutExpired(["docker"], timeout)
+
+        def kill(self) -> None:
+            self.killed = True
+
+        def wait(self, timeout: float | None = None) -> int:
+            nonlocal clock
+            assert timeout is not None
+            clock += timeout
+            raise subprocess.TimeoutExpired(["docker"], timeout)
+
+    stalled_proc = StalledProc()
+    monkeypatch.setattr(subprocess, "Popen", lambda *_a, **_kw: stalled_proc)
+
+    def stalled_run(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[bytes]:
+        nonlocal clock
+        timeout = kwargs.get("timeout")
+        assert isinstance(timeout, float)
+        clock += timeout
+        raise subprocess.TimeoutExpired(cmd, timeout)
+
+    monkeypatch.setattr(subprocess, "run", stalled_run)
+
+    res = runner.run(["sleep", "60"], timeout_s=2.0)
+    assert res.timed_out is True
+    assert res.exit_code == -1
+    assert stalled_proc.killed is True
+    assert res.duration_s < 15.0
+    assert "timed out removing container" in res.stderr
+
+
+def test_timeout_cleanup_reports_rm_failure_and_ignores_already_gone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runner = DockerRunner(tmp_path, image="img:1")
+    monkeypatch.setattr(docker_mod, "docker_available", lambda: True)
+    monkeypatch.setattr(docker_mod, "image_exists", lambda _name: True)
+
+    class TimeoutThenDrainProc:
+        def __init__(self) -> None:
+            self.returncode: int | None = None
+            self.stdout = None
+            self.stderr = None
+            self._calls = 0
+
+        def communicate(self, timeout: float | None = None) -> tuple[bytes, bytes]:
+            self._calls += 1
+            if self._calls == 1:
+                raise subprocess.TimeoutExpired(["docker"], timeout or 1, stderr=b"busy")
+            return (b"", b"")
+
+        def kill(self) -> None:
+            pass
+
+        def wait(self, timeout: float | None = None) -> int:
+            return -9
+
+    monkeypatch.setattr(subprocess, "Popen", lambda *_a, **_kw: TimeoutThenDrainProc())
+
+    # 1) rm -f fails on an existing container -> reported in stderr
+    def rm_fails(cmd: list[str], **_kw: object) -> subprocess.CompletedProcess[bytes]:
+        if cmd[:2] == ["docker", "rm"]:
+            return subprocess.CompletedProcess(
+                cmd, 1, b"", b"Error response from daemon: permission denied"
+            )
+        return subprocess.CompletedProcess(cmd, 0, b"", b"")
+
+    monkeypatch.setattr(subprocess, "run", rm_fails)
+    res_fail = runner.run(["sleep", "60"], timeout_s=0.5)
+    assert res_fail.timed_out is True
+    assert "failed to remove container" in res_fail.stderr
+    assert "permission denied" in res_fail.stderr
+
+    # 2) rm -f fails because --rm already removed it -> not treated as an error
+    def rm_missing(cmd: list[str], **_kw: object) -> subprocess.CompletedProcess[bytes]:
+        if cmd[:2] == ["docker", "rm"]:
+            return subprocess.CompletedProcess(
+                cmd, 1, b"", b"Error response from daemon: No such container: harness-run-x"
+            )
+        return subprocess.CompletedProcess(cmd, 0, b"", b"")
+
+    monkeypatch.setattr(subprocess, "run", rm_missing)
+    res_gone = runner.run(["sleep", "60"], timeout_s=0.5)
+    assert res_gone.timed_out is True
+    assert "failed to remove" not in res_gone.stderr
+    assert res_gone.stderr == "busy"
+
+    # 3) rm -f raises OSError -> reported in stderr
+    def rm_oserror(cmd: list[str], **_kw: object) -> subprocess.CompletedProcess[bytes]:
+        if cmd[:2] == ["docker", "rm"]:
+            raise OSError("docker binary vanished")
+        return subprocess.CompletedProcess(cmd, 0, b"", b"")
+
+    monkeypatch.setattr(subprocess, "run", rm_oserror)
+    res_os = runner.run(["sleep", "60"], timeout_s=0.5)
+    assert "failed to remove container" in res_os.stderr
+    assert "docker binary vanished" in res_os.stderr
+
+    # 4) cleanup deadline exhausted before rm -f -> reported in stderr without calling rm
+    clock = 10.0
+
+    def fake_monotonic() -> float:
+        return clock
+
+    monkeypatch.setattr(time, "monotonic", fake_monotonic)
+    rm_called = False
+
+    def kill_exhausts_budget(cmd: list[str], **_kw: object) -> subprocess.CompletedProcess[bytes]:
+        nonlocal clock, rm_called
+        if cmd[:2] == ["docker", "kill"]:
+            clock += docker_mod._CLEANUP_BUDGET_S + 1.0
+        elif cmd[:2] == ["docker", "rm"]:
+            rm_called = True
+        return subprocess.CompletedProcess(cmd, 0, b"", b"")
+
+    monkeypatch.setattr(subprocess, "run", kill_exhausts_budget)
+    res_exhausted = runner.run(["sleep", "60"], timeout_s=0.5)
+    assert rm_called is False
+    assert "cleanup deadline exceeded" in res_exhausted.stderr
+
+
+def test_docker_enforcement_tests_reject_docker_startup_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify the network, memory and /etc tests fail on Docker exit 125 or wrong errors."""
+
+    def fake_startup_error(
+        self: DockerRunner,
+        argv: Sequence[str],
+        *,
+        cwd: str = ".",
+        timeout_s: float = 60.0,
+        env: Mapping[str, str] | None = None,
+    ) -> CommandResult:
+        if list(argv) == ["whoami"]:
+            return CommandResult(("whoami",), 0, "agent\n", "", 0.01)
+        return CommandResult(("python",), 125, "", "docker: Error response from daemon", 0.01)
+
+    monkeypatch.setattr(DockerRunner, "run", fake_startup_error)
+    with pytest.raises(AssertionError):
+        test_container_no_network_by_default(tmp_path)
+    with pytest.raises(AssertionError):
+        test_container_memory_limit_kills_allocation(tmp_path)
+    with pytest.raises(AssertionError):
+        test_container_runs_as_agent_and_cannot_write_etc(tmp_path)
+
+    # Also verify the memory test rejects a regular Python exception (exit 1) instead of OOM kill.
+    def fake_python_error(
+        self: DockerRunner,
+        argv: Sequence[str],
+        *,
+        cwd: str = ".",
+        timeout_s: float = 60.0,
+        env: Mapping[str, str] | None = None,
+    ) -> CommandResult:
+        return CommandResult(("python",), 1, "alloc-start\n", "ValueError: oops\n", 0.01)
+
+    monkeypatch.setattr(DockerRunner, "run", fake_python_error)
+    with pytest.raises(AssertionError):
+        test_container_memory_limit_kills_allocation(tmp_path)
 
 
 @pytest.mark.docker
@@ -258,10 +448,18 @@ def test_container_imports_four_tools(tmp_path: Path) -> None:
 @pytest.mark.docker
 def test_container_no_network_by_default(tmp_path: Path) -> None:
     runner = DockerRunner(tmp_path)
-    script = "import socket; s = socket.create_connection(('1.1.1.1', 80), timeout=3); s.close()"
+    script = (
+        "import socket; "
+        "print('container-started', flush=True); "
+        "s = socket.create_connection(('1.1.1.1', 80), timeout=3); "
+        "s.close()"
+    )
     res = runner.run(["python", "-c", script], timeout_s=15.0)
     assert res.timed_out is False
-    assert res.exit_code != 0
+    assert res.exit_code != 125, res.stderr
+    assert res.exit_code == 1, res.stderr
+    assert "container-started" in res.stdout
+    assert "Network is unreachable" in res.stderr
 
 
 @pytest.mark.docker
@@ -295,14 +493,18 @@ def test_container_timeout_kills_and_removes_container(tmp_path: Path) -> None:
 def test_container_memory_limit_kills_allocation(tmp_path: Path) -> None:
     runner = DockerRunner(tmp_path, memory_mb=64)
     script = (
+        "print('alloc-start', flush=True)\n"
         "chunks = []\n"
-        "for _ in range(30):\n"
-        "    chunks.append(bytearray(b'x' * (10 * 1024 * 1024)))\n"
+        "for _ in range(100):\n"
+        "    chunks.append(bytearray(b'x' * (1024 * 1024)))\n"
         "print(len(chunks))\n"
     )
     res = runner.run(["python", "-c", script], timeout_s=30.0)
     assert res.timed_out is False
-    assert res.exit_code != 0
+    assert res.exit_code != 125, res.stderr
+    assert res.exit_code == 137, (res.stdout, res.stderr)
+    assert "alloc-start" in res.stdout
+    assert "Traceback" not in res.stderr
 
 
 @pytest.mark.docker
@@ -344,9 +546,15 @@ def test_container_runs_as_agent_and_cannot_write_etc(tmp_path: Path) -> None:
     assert who.exit_code == 0, who.stderr
     assert who.stdout.strip() == "agent"
 
-    etc = runner.run(["python", "-c", "open('/etc/harness_write_test', 'w').write('nope')"])
+    etc_script = (
+        "print('etc-check', flush=True); open('/etc/harness_write_test', 'w').write('nope')"
+    )
+    etc = runner.run(["python", "-c", etc_script])
     assert etc.timed_out is False
-    assert etc.exit_code != 0
+    assert etc.exit_code != 125, etc.stderr
+    assert etc.exit_code == 1, etc.stderr
+    assert "etc-check" in etc.stdout
+    assert "PermissionError" in etc.stderr
 
 
 @pytest.mark.docker

@@ -21,6 +21,11 @@ CONTAINER_UID = 1000
 CONTAINER_GID = 1000
 
 _CLEANUP_TIMEOUT_S = 10.0
+_CLEANUP_BUDGET_S = 10.0
+_KILL_STEP_CAP_S = 3.0
+_DRAIN_STEP_CAP_S = 2.0
+_WAIT_STEP_CAP_S = 1.0
+_RM_STEP_CAP_S = 3.0
 
 
 class SandboxError(RuntimeError):
@@ -267,17 +272,85 @@ def _noop() -> None:
     return None
 
 
-def _kill_and_remove_container(container_name: str) -> None:
-    """Stop and remove a container by name, ignoring errors if already gone."""
-    for subcmd in (["docker", "kill", container_name], ["docker", "rm", "-f", container_name]):
-        with contextlib.suppress(OSError, subprocess.TimeoutExpired):
-            subprocess.run(
-                subcmd,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                timeout=_CLEANUP_TIMEOUT_S,
-                check=False,
-            )
+def _remaining_budget(deadline: float, cap_s: float) -> float:
+    return min(cap_s, max(0.0, deadline - time.monotonic()))
+
+
+def _kill_container(container_name: str, *, deadline: float) -> None:
+    """Send ``docker kill`` within the shared cleanup deadline."""
+    timeout = _remaining_budget(deadline, _KILL_STEP_CAP_S)
+    if timeout <= 0:
+        return
+    with contextlib.suppress(OSError, subprocess.TimeoutExpired):
+        subprocess.run(
+            ["docker", "kill", container_name],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=timeout,
+            check=False,
+        )
+
+
+def _remove_container(container_name: str, *, deadline: float) -> str | None:
+    """Force-remove a container within ``deadline``; return an error note if removal failed."""
+    timeout = _remaining_budget(deadline, _RM_STEP_CAP_S)
+    if timeout <= 0:
+        return f"[harness] cleanup deadline exceeded before removing container {container_name}"
+    try:
+        proc = subprocess.run(
+            ["docker", "rm", "-f", container_name],
+            capture_output=True,
+            timeout=timeout,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        return f"[harness] timed out removing container {container_name} (docker rm -f)"
+    except OSError as exc:
+        return f"[harness] failed to remove container {container_name}: {exc}"
+    if proc.returncode == 0:
+        return None
+    err_text = _decode_and_cap(proc.stderr, limit=1000).strip()
+    if "no such container" in err_text.lower():
+        return None
+    detail = err_text or f"exit code {proc.returncode}"
+    return f"[harness] failed to remove container {container_name}: {detail}"
+
+
+def _kill_and_remove_container(
+    proc: subprocess.Popen[bytes],
+    container_name: str,
+    *,
+    deadline: float,
+) -> tuple[bytes, bytes, str | None]:
+    """Kill and remove a timed-out container and reap ``proc`` under one shared deadline."""
+    _kill_container(container_name, deadline=deadline)
+
+    tail_out = b""
+    tail_err = b""
+    drain_timeout = _remaining_budget(deadline, _DRAIN_STEP_CAP_S)
+    drained = False
+    if drain_timeout > 0:
+        try:
+            out_chunk, err_chunk = proc.communicate(timeout=drain_timeout)
+            tail_out = out_chunk or b""
+            tail_err = err_chunk or b""
+            drained = True
+        except subprocess.TimeoutExpired:
+            drained = False
+
+    if not drained:
+        proc.kill()
+        wait_timeout = _remaining_budget(deadline, _WAIT_STEP_CAP_S)
+        if wait_timeout > 0:
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                proc.wait(timeout=wait_timeout)
+        if proc.stdout is not None:
+            proc.stdout.close()
+        if proc.stderr is not None:
+            proc.stderr.close()
+
+    cleanup_error = _remove_container(container_name, deadline=deadline)
+    return tail_out, tail_err, cleanup_error
 
 
 class DockerRunner:
@@ -408,23 +481,21 @@ class DockerRunner:
             timed_out = True
             stdout_bytes = exc.stdout if isinstance(exc.stdout, bytes) else b""
             stderr_bytes = exc.stderr if isinstance(exc.stderr, bytes) else b""
-            _kill_and_remove_container(container_name)
-            try:
-                tail_out, tail_err = proc.communicate(timeout=5.0)
-                if tail_out:
-                    stdout_bytes = (stdout_bytes or b"") + tail_out
-                if tail_err:
-                    stderr_bytes = (stderr_bytes or b"") + tail_err
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                with contextlib.suppress(subprocess.TimeoutExpired):
-                    proc.wait(timeout=2.0)
-                if proc.stdout is not None:
-                    proc.stdout.close()
-                if proc.stderr is not None:
-                    proc.stderr.close()
-            # Ensure no container remains after docker run client finishes.
-            _kill_and_remove_container(container_name)
+            cleanup_deadline = time.monotonic() + _CLEANUP_BUDGET_S
+            tail_out, tail_err, cleanup_error = _kill_and_remove_container(
+                proc,
+                container_name,
+                deadline=cleanup_deadline,
+            )
+            if tail_out:
+                stdout_bytes = (stdout_bytes or b"") + tail_out
+            if tail_err:
+                stderr_bytes = (stderr_bytes or b"") + tail_err
+            if cleanup_error:
+                prefix = b"\n" if stderr_bytes and not stderr_bytes.endswith(b"\n") else b""
+                stderr_bytes = (
+                    (stderr_bytes or b"") + prefix + cleanup_error.encode("utf-8") + b"\n"
+                )
 
         duration_s = time.monotonic() - start
         exit_code = -1 if timed_out else (proc.returncode if proc.returncode is not None else -1)
