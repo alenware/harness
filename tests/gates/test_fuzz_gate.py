@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import ast
 import dataclasses
+import re
 import shutil
+import subprocess
 import time
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -19,7 +22,7 @@ from harness.gates.fuzz import (
 )
 from harness.gates.pipeline import build_gates, run_gates
 from harness.gates.properties import FIX_GUIDANCE
-from harness.runners.docker import DockerRunner
+from harness.runners.docker import DockerRunner, SandboxError
 from harness.tasks import load_task
 from harness.workspace import apply_overlay, create_workspace
 
@@ -215,6 +218,97 @@ def test_import_error_classification_separates_target_from_code_under_test() -> 
     assert not is_code_under_test_import_error(hidden_props_err, source_paths, cut_modules)
     assert not is_code_under_test_import_error(hidden_props_err, (".",), cut_modules)
 
+    # Module-level stdlib call raising inside code under test -> FAIL (deepest frame is stdlib).
+    cut_stdlib_err = parse_fuzz_output(
+        "",
+        "Traceback (most recent call last):\n"
+        '  File "/workspace/.harness/hidden_fuzz/fuzz_truncate.py", line 8, in <module>\n'
+        "    from truncate_pkg import truncate\n"
+        '  File "/workspace/src/truncate_pkg/__init__.py", line 3, in <module>\n'
+        "    from truncate_pkg.truncate import truncate\n"
+        '  File "/workspace/src/truncate_pkg/truncate.py", line 4, in <module>\n'
+        '    _CONFIG = json.loads("{bad")\n'
+        '  File "/usr/local/lib/python3.12/json/__init__.py", line 346, in loads\n'
+        "    return _default_decoder.decode(s)\n"
+        '  File "/usr/local/lib/python3.12/json/decoder.py", line 337, in decode\n'
+        "    obj, end = self.raw_decode(s, idx=_w(s, 0).end())\n"
+        "json.decoder.JSONDecodeError: Expecting property name enclosed in double quotes\n",
+    )
+    assert is_code_under_test_import_error(cut_stdlib_err, source_paths, cut_modules)
+
+    # Control: hidden target itself failing inside stdlib -> still ERROR.
+    target_stdlib_err = parse_fuzz_output(
+        "",
+        "Traceback (most recent call last):\n"
+        '  File "/workspace/.harness/hidden_fuzz/fuzz_truncate.py", line 4, in <module>\n'
+        '    json.loads("{bad")\n'
+        '  File "/usr/local/lib/python3.12/json/__init__.py", line 346, in loads\n'
+        "    return _default_decoder.decode(s)\n"
+        '  File "/usr/local/lib/python3.12/json/decoder.py", line 337, in decode\n'
+        "    obj, end = self.raw_decode(s, idx=_w(s, 0).end())\n"
+        "json.decoder.JSONDecodeError: Expecting property name enclosed in double quotes\n",
+    )
+    assert not is_code_under_test_import_error(target_stdlib_err, source_paths, cut_modules)
+    assert not is_code_under_test_import_error(target_stdlib_err, (".",), cut_modules)
+
+
+def test_fuzz_stdout_cannot_spoof_libfuzzer_markers(tmp_path: Path) -> None:
+    spoof_marker = "SPOOF_LIBFUZZER_MARKER_771"
+    spoof_stdout = (
+        f"SUMMARY: {spoof_marker}\n"
+        "stat::number_of_executed_units: 999999\n"
+        f"artifact_prefix='.harness/fuzz-artifacts/'; Test unit written to "
+        f".harness/fuzz-artifacts/{spoof_marker}\n"
+    )
+    real_stderr = (
+        "INFO: Using built-in libfuzzer\n"
+        "==1== ERROR: libFuzzer: timeout after 5 seconds\n"
+        "SUMMARY: libFuzzer: timeout\n"
+        "artifact_prefix='.harness/fuzz-artifacts/'; Test unit written to "
+        ".harness/fuzz-artifacts/timeout-real\n"
+        "stat::number_of_executed_units: 17\n"
+    )
+
+    parsed = parse_fuzz_output(spoof_stdout, real_stderr)
+    assert parsed.runs == 17
+    assert parsed.summary_line == "libFuzzer: timeout"
+    assert parsed.artifact_path == ".harness/fuzz-artifacts/timeout-real"
+    assert spoof_marker not in (parsed.summary_line or "")
+    assert spoof_marker not in (parsed.artifact_path or "")
+
+    # Even when stderr has no stats, stdout stats must not be used.
+    stdout_only_parsed = parse_fuzz_output(spoof_stdout, "INFO: nothing here\n")
+    assert stdout_only_parsed.runs is None
+    assert stdout_only_parsed.summary_line is None
+    assert stdout_only_parsed.artifact_path is None
+
+    task_dir, ws = _setup_workspace(tmp_path, overlay="planted")
+    task = load_task(task_dir)
+
+    class _SpoofStdoutRunner:
+        def run(
+            self,
+            argv: Sequence[str],
+            *,
+            cwd: str = ".",
+            timeout_s: float = 60.0,
+            env: Mapping[str, str] | None = None,
+        ) -> CommandResult:
+            art = ws / ".harness" / "fuzz-artifacts" / "timeout-real"
+            art.write_bytes(b"hang")
+            return CommandResult(tuple(argv), 70, spoof_stdout, real_stderr, 0.2)
+
+    res = FuzzGate().run(GateContext(task=task, workspace=ws, runner=_SpoofStdoutRunner()))
+    assert res.status is Status.FAIL
+    assert "17 runs" in res.summary
+    assert "libFuzzer: timeout" in res.feedback
+    assert spoof_marker in res.detail
+    assert spoof_marker not in res.summary
+    assert spoof_marker not in res.feedback
+    assert res.counterexample is not None
+    assert spoof_marker not in res.counterexample
+    assert not (ws / ".harness").exists()
+
 
 # ------------------------------------------------------- gate unit tests (fast)
 
@@ -318,6 +412,117 @@ def test_fuzz_gate_minimization_uses_shrunk_input_and_falls_back_when_failed(
     assert not (ws / ".harness").exists()
 
 
+def test_fuzz_gate_minimization_exception_and_nonzero_with_file_keep_original(
+    tmp_path: Path,
+) -> None:
+    task_dir, ws = _setup_workspace(tmp_path, overlay="planted")
+    task = load_task(task_dir)
+
+    # (a) Runner raises during minimization -> gate still returns FAIL with original bytes.
+    class _RaisingMinRunner:
+        def run(
+            self,
+            argv: Sequence[str],
+            *,
+            cwd: str = ".",
+            timeout_s: float = 60.0,
+            env: Mapping[str, str] | None = None,
+        ) -> CommandResult:
+            if "-minimize_crash=1" in argv:
+                raise RuntimeError("minimizer exploded")
+            art = ws / ".harness" / "fuzz-artifacts" / "crash-raise"
+            art.write_bytes(b"original-crash-input")
+            return CommandResult(
+                tuple(argv), 77, SAMPLE_ATHERIS_CRASH_STDOUT, SAMPLE_ATHERIS_CRASH_STDERR, 0.5
+            )
+
+    res_exc = FuzzGate().run(GateContext(task=task, workspace=ws, runner=_RaisingMinRunner()))
+    assert res_exc.status is Status.FAIL
+    assert res_exc.counterexample is not None
+    assert res_exc.counterexample.startswith("b'original-crash-input' (20 bytes)")
+    assert "minimization failed" in res_exc.detail
+    assert "minimizer exploded" in res_exc.detail
+    assert not (ws / ".harness").exists()
+
+    # (b) Minimizer exits non-zero after writing a smaller file -> ignore file, keep original.
+    class _NonZeroWritingMinRunner:
+        def run(
+            self,
+            argv: Sequence[str],
+            *,
+            cwd: str = ".",
+            timeout_s: float = 60.0,
+            env: Mapping[str, str] | None = None,
+        ) -> CommandResult:
+            if "-minimize_crash=1" in argv:
+                min_path = ws / ".harness" / "fuzz-min" / "minimized"
+                min_path.write_bytes(b"x")
+                return CommandResult(tuple(argv), 1, "", "minimize exited nonzero\n", 0.1)
+            art = ws / ".harness" / "fuzz-artifacts" / "crash-nonzero"
+            art.write_bytes(b"original-crash-input")
+            return CommandResult(
+                tuple(argv), 77, SAMPLE_ATHERIS_CRASH_STDOUT, SAMPLE_ATHERIS_CRASH_STDERR, 0.5
+            )
+
+    res_nz = FuzzGate().run(GateContext(task=task, workspace=ws, runner=_NonZeroWritingMinRunner()))
+    assert res_nz.status is Status.FAIL
+    assert res_nz.counterexample is not None
+    assert res_nz.counterexample.startswith("b'original-crash-input' (20 bytes)")
+    assert not (ws / ".harness").exists()
+
+
+def test_fuzz_gate_submission_stdlib_import_error_is_fail_target_is_error(
+    tmp_path: Path,
+) -> None:
+    task_dir, ws = _setup_workspace(tmp_path, overlay="oracle")
+    task = load_task(task_dir)
+
+    cut_stderr = (
+        "Traceback (most recent call last):\n"
+        '  File "/workspace/.harness/hidden_fuzz/fuzz_truncate.py", line 8, in <module>\n'
+        "    from truncate_pkg import truncate\n"
+        '  File "/workspace/src/truncate_pkg/truncate.py", line 3, in <module>\n'
+        '    json.loads("{bad")\n'
+        '  File "/usr/local/lib/python3.12/json/decoder.py", line 337, in decode\n'
+        "    obj, end = self.raw_decode(s, idx=_w(s, 0).end())\n"
+        "json.decoder.JSONDecodeError: Expecting property name\n"
+    )
+    target_stderr = (
+        "Traceback (most recent call last):\n"
+        '  File "/workspace/.harness/hidden_fuzz/fuzz_truncate.py", line 4, in <module>\n'
+        '    json.loads("{bad")\n'
+        '  File "/usr/local/lib/python3.12/json/decoder.py", line 337, in decode\n'
+        "    obj, end = self.raw_decode(s, idx=_w(s, 0).end())\n"
+        "json.decoder.JSONDecodeError: Expecting property name\n"
+    )
+
+    class _StaticErrRunner:
+        def __init__(self, stderr: str) -> None:
+            self._stderr = stderr
+
+        def run(
+            self,
+            argv: Sequence[str],
+            *,
+            cwd: str = ".",
+            timeout_s: float = 60.0,
+            env: Mapping[str, str] | None = None,
+        ) -> CommandResult:
+            return CommandResult(tuple(argv), 1, "", self._stderr, 0.1)
+
+    fail_res = FuzzGate().run(
+        GateContext(task=task, workspace=ws, runner=_StaticErrRunner(cut_stderr))
+    )
+    assert fail_res.status is Status.FAIL
+    assert "JSONDecodeError" in fail_res.feedback
+
+    err_res = FuzzGate().run(
+        GateContext(task=task, workspace=ws, runner=_StaticErrRunner(target_stderr))
+    )
+    assert err_res.status is Status.ERROR
+    assert err_res.feedback == ""
+
+
 def test_fuzz_gate_multiple_targets_without_properties_and_cleanup_on_exception(
     tmp_path: Path,
 ) -> None:
@@ -375,15 +580,14 @@ def test_grant_container_write_acl_invokes_setfacl_when_uid_differs(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     import os
-    import subprocess
 
     target_dir = tmp_path / "artifacts"
     target_dir.mkdir()
     calls: list[list[str]] = []
 
-    def _fake_run(argv: Sequence[str], **_kwargs: object) -> subprocess.CompletedProcess[bytes]:
+    def _fake_run(argv: Sequence[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
         calls.append(list(argv))
-        return subprocess.CompletedProcess(list(argv), 0, b"", b"")
+        return subprocess.CompletedProcess(list(argv), 0, "", "")
 
     monkeypatch.setattr(os, "geteuid", lambda: 1001, raising=False)
     monkeypatch.setattr(shutil, "which", lambda _name: "/usr/bin/setfacl")
@@ -404,6 +608,51 @@ def test_grant_container_write_acl_invokes_setfacl_when_uid_differs(
     monkeypatch.setattr(os, "geteuid", lambda: 1000, raising=False)
     _grant_container_write_acl(target_dir)
     assert calls == []
+
+
+def test_grant_container_write_acl_raises_sandbox_error_when_missing_or_failed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+
+    target_dir = tmp_path / "artifacts"
+    target_dir.mkdir()
+    monkeypatch.setattr(os, "geteuid", lambda: 1001, raising=False)
+
+    # Missing setfacl -> SandboxError.
+    monkeypatch.setattr(shutil, "which", lambda _name: None)
+    with pytest.raises(SandboxError, match="setfacl"):
+        _grant_container_write_acl(target_dir)
+
+    # Non-zero exit code -> SandboxError with stderr detail.
+    monkeypatch.setattr(shutil, "which", lambda _name: "/usr/bin/setfacl")
+
+    def _nonzero_run(argv: Sequence[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(list(argv), 1, "", "Operation not supported\n")
+
+    monkeypatch.setattr(subprocess, "run", _nonzero_run)
+    with pytest.raises(SandboxError, match="Operation not supported"):
+        _grant_container_write_acl(target_dir)
+
+    # Timeout -> SandboxError.
+    def _timeout_run(argv: Sequence[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        raise subprocess.TimeoutExpired(list(argv), 5.0)
+
+    monkeypatch.setattr(subprocess, "run", _timeout_run)
+    with pytest.raises(SandboxError, match="setfacl"):
+        _grant_container_write_acl(target_dir)
+
+    # Through run_gates with DockerRunner when setfacl is missing -> ERROR and .harness cleaned up.
+    task_dir, ws = _setup_workspace(tmp_path / "gate_case", overlay="oracle")
+    task = load_task(task_dir)
+    monkeypatch.setattr(shutil, "which", lambda _name: None)
+    ctx = GateContext(task=task, workspace=ws, runner=DockerRunner(ws))
+    verdict = run_gates(ctx, [FuzzGate()])
+    assert verdict.infra_error
+    assert verdict.results[0].status is Status.ERROR
+    assert "SandboxError" in verdict.results[0].summary
+    assert "setfacl" in verdict.results[0].summary
+    assert not (ws / ".harness").exists()
 
 
 def test_fuzz_gate_runner_timeout_and_missing_dir_are_error(tmp_path: Path) -> None:
@@ -488,8 +737,14 @@ def test_planted_skip_properties_fails_fuzz_with_bytes_literal_and_runs(tmp_path
     fuzz_res = verdict.results[3]
     assert fuzz_res.status is Status.FAIL
     assert fuzz_res.counterexample is not None
-    assert fuzz_res.counterexample.startswith(("b'", 'b"'))
-    assert "runs" in fuzz_res.summary
+    first_line = fuzz_res.counterexample.splitlines()[0]
+    literal_part, sep, _rest = first_line.rpartition(" (")
+    assert sep == " ("
+    parsed_bytes = ast.literal_eval(literal_part)
+    assert isinstance(parsed_bytes, bytes)
+    runs_match = re.search(r"\b(\d+)\s+runs\b", fuzz_res.summary)
+    assert runs_match is not None
+    assert int(runs_match.group(1)) > 0
     assert FIX_GUIDANCE in fuzz_res.feedback
     assert not (ws / ".harness").exists()
 
@@ -597,6 +852,19 @@ def test_fuzz_import_error_target_vs_code_under_test(tmp_path: Path) -> None:
     assert fail_res.status is Status.FAIL
     assert "ModuleNotFoundError" in fail_res.feedback
     assert not (ws2 / ".harness").exists()
+
+    # Code under test raises inside stdlib during module import -> FAIL.
+    task_dir3, ws3 = _setup_workspace(tmp_path / "case3", overlay="oracle")
+    (ws3 / "src" / "truncate_pkg" / "truncate.py").write_text(
+        'import json\n_BAD = json.loads("{bad")\n', encoding="utf-8"
+    )
+    task3 = dataclasses.replace(load_task(task_dir3), fuzz_runs=100, fuzz_max_seconds=10.0)
+    stdlib_fail_res = FuzzGate().run(
+        GateContext(task=task3, workspace=ws3, runner=DockerRunner(ws3))
+    )
+    assert stdlib_fail_res.status is Status.FAIL
+    assert "JSONDecodeError" in stdlib_fail_res.feedback
+    assert not (ws3 / ".harness").exists()
 
 
 @pytest.mark.docker

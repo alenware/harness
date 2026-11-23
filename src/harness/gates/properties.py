@@ -28,7 +28,11 @@ FIX_GUIDANCE = (
     "do not special-case the counterexample."
 )
 
-_SUMMARY_HEADER_RE = re.compile(r"^=+\s*short test summary info\s*=+$")
+_FAILURES_HEADER_RE = re.compile(r"^={3,}\s*FAILURES\s*={3,}$")
+_SUMMARY_HEADER_RE = re.compile(r"^={3,}\s*short test summary info\s*={3,}$")
+_TOP_SECTION_RE = re.compile(r"^={3,}\s*.+?\s*={3,}$")
+_TEST_HEADER_RE = re.compile(r"^_{3,}\s+.+?\s+_{3,}$")
+_CAPTURED_SECTION_RE = re.compile(r"^-{3,}\s*Captured\s+.+?-{3,}$")
 _PASSED_COUNT_RE = re.compile(r"\b(\d+)\s+passed\b")
 _FAILED_COUNT_RE = re.compile(r"\b(\d+)\s+failed\b")
 _PYTEST_E_PREFIX_RE = re.compile(r"^E(?: {1,3}|\t)?(.*)$")
@@ -96,9 +100,11 @@ def _strip_group_pipe(line: str) -> str:
 
 
 def _extract_counterexample(lines: list[str]) -> str | None:
-    """Extract the first Hypothesis counterexample call block."""
+    """Extract the first Hypothesis counterexample call block from failure report lines."""
     for idx, raw_line in enumerate(lines):
-        _, stripped = _strip_pytest_e_prefix(raw_line)
+        had_e, stripped = _strip_pytest_e_prefix(raw_line)
+        if not had_e:
+            continue
         in_group = _GROUP_PIPE_RE.match(stripped) is not None
         candidate = _strip_group_pipe(stripped) if in_group else stripped
         header_match = _EXAMPLE_HEADER_RE.match(candidate)
@@ -112,7 +118,9 @@ def _extract_counterexample(lines: list[str]) -> str | None:
 
         seen_call_open = "(" in rest
         for next_raw in lines[idx + 1 :]:
-            _, next_line = _strip_pytest_e_prefix(next_raw)
+            next_had_e, next_line = _strip_pytest_e_prefix(next_raw)
+            if not next_had_e:
+                break
             if in_group:
                 if _GROUP_PIPE_RE.match(next_line) is None:
                     break
@@ -193,14 +201,36 @@ def _extract_assertion_line(lines: list[str]) -> str | None:
     return group_line
 
 
+def _extract_failure_report_lines(output: str) -> list[str]:
+    """Return only pytest failure-report lines, excluding captured-output sections."""
+    all_lines = output.splitlines()
+    start_idx = 0
+    for idx, line in enumerate(all_lines):
+        if _FAILURES_HEADER_RE.match(line.rstrip()):
+            start_idx = idx + 1
+            break
+
+    report_lines: list[str] = []
+    in_captured = False
+    for line in all_lines[start_idx:]:
+        rstripped = line.rstrip()
+        if _SUMMARY_HEADER_RE.match(rstripped) or _TOP_SECTION_RE.match(rstripped):
+            break
+        if _TEST_HEADER_RE.match(rstripped):
+            in_captured = False
+            report_lines.append(line)
+            continue
+        if _CAPTURED_SECTION_RE.match(rstripped):
+            in_captured = True
+            continue
+        if not in_captured:
+            report_lines.append(line)
+    return report_lines
+
+
 def parse_hypothesis_output(output: str) -> ParsedHypothesisFailure:
     """Parse pytest + Hypothesis failure output into sanitized counterexample and message."""
-    all_lines = output.splitlines()
-    body_lines: list[str] = []
-    for line in all_lines:
-        if _SUMMARY_HEADER_RE.match(line.strip()):
-            break
-        body_lines.append(line)
+    body_lines = _extract_failure_report_lines(output)
 
     return ParsedHypothesisFailure(
         counterexample=_extract_counterexample(body_lines),

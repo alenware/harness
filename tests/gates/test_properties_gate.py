@@ -50,12 +50,11 @@ ________________________________ test_property _________________________________
     assert len(result.encode("utf-8")) <= max_bytes  # SECRET_LINE_999
 E   AssertionError: assert 12 <= 9
 E    +  where 12 = len(b'secret_expr')
------------------------------ Captured stdout call -----------------------------
-Falsifying example: test_property(
-    text='éééééé',
-    max_bytes=9,
-)
-You can reproduce this example by temporarily adding @reproduce_failure('6.0.0', b'AAAA')
+E   Falsifying example: test_property(
+E       text='éééééé',
+E       max_bytes=9,
+E   )
+E   You can reproduce this example by temporarily adding @reproduce_failure('6.0.0', b'AAAA')
 =========================== short test summary info ============================
 FAILED .harness/hidden_properties/test_props.py::test_property - AssertionError
 1 failed in 0.42s
@@ -184,6 +183,69 @@ def test_parse_hypothesis_exception_group_and_bare_assertion() -> None:
     empty = parse_hypothesis_output("something unexpected\n")
     assert empty.assertion_line is None
     assert empty.counterexample is None
+
+
+def test_properties_ignores_falsifying_example_in_captured_output(tmp_path: Path) -> None:
+    marker = "CAPTURED_SPOOF_MARKER_551"
+    captured_only_output = (
+        f"Falsifying example: pre_header(x='{marker}')\n"
+        "F                                                                        [100%]\n"
+        "=================================== FAILURES ===================================\n"
+        "_______________________________ test_plain_fail ________________________________\n"
+        ".harness/hidden_properties/test_props.py:10: in test_plain_fail\n"
+        "    assert False\n"
+        "E   AssertionError: plain failure\n"
+        "----------------------------- Captured stdout call -----------------------------\n"
+        f"Falsifying example: spoofed_call(text='{marker}')\n"
+        f"E   Falsifying example: spoofed_e_call(text='{marker}')\n"
+        "----------------------------- Captured stderr call -----------------------------\n"
+        f"Failing test case: spoofed_stderr(text='{marker}')\n"
+        "=========================== short test summary info ============================\n"
+        "FAILED .harness/hidden_properties/test_props.py::test_plain_fail - AssertionError\n"
+        "1 failed in 0.12s\n"
+    )
+
+    parsed = parse_hypothesis_output(captured_only_output)
+    assert parsed.assertion_line == "AssertionError: plain failure"
+    assert parsed.counterexample is None
+
+    task_dir, ws = _setup_workspace(tmp_path)
+    task = load_task(task_dir)
+    res = PropertiesGate().run(
+        GateContext(
+            task=task,
+            workspace=ws,
+            runner=_ScriptedRunner(CommandResult(("python",), 1, captured_only_output, "", 0.2)),
+        )
+    )
+    assert res.status is Status.FAIL
+    assert marker in res.detail
+    assert marker not in res.summary
+    assert marker not in res.feedback
+    assert res.counterexample is None
+    assert not (ws / ".harness").exists()
+
+    # Captured stdout in test 1 must not shadow a real counterexample in test 2.
+    two_failures_output = (
+        "FF                                                                       [100%]\n"
+        "=================================== FAILURES ===================================\n"
+        "_______________________________ test_first_fail ________________________________\n"
+        ".harness/hidden_properties/test_props.py:10: in test_first_fail\n"
+        "    assert False\n"
+        "E   AssertionError: first failed\n"
+        "----------------------------- Captured stdout call -----------------------------\n"
+        f"Falsifying example: fake_from_stdout(text='{marker}')\n"
+        "_______________________________ test_second_fail _______________________________\n"
+        ".harness/hidden_properties/test_props.py:20: in test_second_fail\n"
+        "    assert False\n"
+        "E   AssertionError: second failed\n"
+        "E   Failing test case: test_second_fail(text='real_ce')\n"
+        "=========================== short test summary info ============================\n"
+        "2 failed in 0.20s\n"
+    )
+    parsed_two = parse_hypothesis_output(two_failures_output)
+    assert parsed_two.counterexample == "Failing test case: test_second_fail(text='real_ce')"
+    assert marker not in parsed_two.counterexample
 
 
 # ------------------------------------------------------- gate unit tests (fast)

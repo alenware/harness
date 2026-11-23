@@ -16,7 +16,7 @@ from pathlib import Path
 
 from harness.contracts import GateContext, GateResult, Status
 from harness.gates.properties import FIX_GUIDANCE, HIDDEN_PROPERTIES_NAME, HIDDEN_PROPERTIES_REL
-from harness.runners.docker import CONTAINER_UID, DockerRunner
+from harness.runners.docker import CONTAINER_UID, DockerRunner, SandboxError
 from harness.runners.local import LocalRunner
 from harness.workspace import HARNESS_DIR_NAME, hidden_copy
 
@@ -109,7 +109,8 @@ def _grant_container_write_acl(directory: Path) -> None:
     host-created subdirectories such as ``.harness/fuzz-artifacts``. On Linux
     hosts with ``euid != 1000`` (e.g. ``ubuntu-latest`` uid 1001), libFuzzer
     needs write access inside the artifact directory to write ``crash-*`` /
-    ``timeout-*`` / ``oom-*`` files.
+    ``timeout-*`` / ``oom-*`` files. Raises ``SandboxError`` if ``setfacl`` is
+    missing or fails on a host that requires it.
     """
     geteuid = getattr(os, "geteuid", None)
     if not callable(geteuid):
@@ -119,9 +120,14 @@ def _grant_container_write_acl(directory: Path) -> None:
         return
     setfacl = shutil.which("setfacl")
     if setfacl is None:
-        return
-    with contextlib.suppress(OSError, subprocess.TimeoutExpired):
-        subprocess.run(
+        raise SandboxError(
+            f"Cannot give the container user (uid {CONTAINER_UID}) write access to "
+            f"{directory}. On a POSIX host whose uid is not {CONTAINER_UID}, the Docker "
+            "runner needs POSIX ACLs: install the `acl` package (setfacl) on a "
+            "filesystem that supports them."
+        )
+    try:
+        proc = subprocess.run(
             [
                 setfacl,
                 "-m",
@@ -129,8 +135,20 @@ def _grant_container_write_acl(directory: Path) -> None:
                 str(directory),
             ],
             capture_output=True,
+            text=True,
             timeout=5.0,
             check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise SandboxError(
+            f"Failed to grant container user (uid {CONTAINER_UID}) write access to "
+            f"{directory} via setfacl: {exc}"
+        ) from exc
+    if proc.returncode != 0:
+        detail = proc.stderr.strip() or proc.stdout.strip() or f"exit code {proc.returncode}"
+        raise SandboxError(
+            f"Failed to grant container user (uid {CONTAINER_UID}) write access to "
+            f"{directory} via setfacl: {detail}"
         )
 
 
@@ -143,17 +161,26 @@ def _extract_runs(text: str) -> int | None:
 
 
 def _extract_traceback_info(text: str) -> tuple[tuple[str, ...], str | None]:
-    """Return ``(frame_files, last_exception_line)`` from the last traceback in ``text``."""
+    """Return ``(frame_files, last_exception_line)`` from tracebacks in ``text``."""
     marker = "Traceback (most recent call last):"
-    marker_idx = text.rfind(marker)
-    if marker_idx != -1:
-        tail = text[marker_idx + len(marker) :]
-        files: list[str] = []
+    first_idx = text.find(marker)
+    if first_idx != -1:
+        all_files: list[str] = []
+        for chunk in text[first_idx:].split(marker)[1:]:
+            for line in chunk.splitlines():
+                frame_match = _FILE_FRAME_RE.match(line)
+                if frame_match is not None:
+                    all_files.append(frame_match.group(1))
+                    continue
+                if not line.strip() or line.startswith((" ", "\t")):
+                    continue
+                if line.startswith(_LIBFUZZER_NOISE_PREFIXES):
+                    break
+                break
+        last_idx = text.rfind(marker)
         exc_line: str | None = None
-        for line in tail.splitlines():
-            frame_match = _FILE_FRAME_RE.match(line)
-            if frame_match is not None:
-                files.append(frame_match.group(1))
+        for line in text[last_idx + len(marker) :].splitlines():
+            if _FILE_FRAME_RE.match(line) is not None:
                 continue
             if not line.strip() or line.startswith((" ", "\t")):
                 continue
@@ -161,11 +188,11 @@ def _extract_traceback_info(text: str) -> tuple[tuple[str, ...], str | None]:
                 break
             exc_line = line.strip()
             break
-        return tuple(files), exc_line
+        return tuple(all_files), exc_line
 
     # SyntaxError / IndentationError without a "Traceback" header.
     lines = text.splitlines()
-    files = []
+    files: list[str] = []
     exc_line = None
     for idx, line in enumerate(lines):
         frame_match = _FILE_FRAME_RE.match(line)
@@ -194,15 +221,14 @@ def _extract_missing_module(exc_line: str | None) -> str | None:
 
 def parse_fuzz_output(stdout: str, stderr: str) -> ParsedFuzzOutput:
     """Parse Atheris/libFuzzer stdout and stderr into stats, exception, and traceback metadata."""
-    combined = f"{stderr}\n{stdout}"
+    # LibFuzzer writes stats, SUMMARY, and artifact paths to stderr; reading stderr
+    # only prevents submission stdout from spoofing parser output.
     runs = _extract_runs(stderr)
-    if runs is None:
-        runs = _extract_runs(stdout)
 
-    summary_matches = _SUMMARY_RE.findall(combined)
+    summary_matches = _SUMMARY_RE.findall(stderr)
     summary_line = summary_matches[-1].strip() if summary_matches else None
 
-    artifact_matches = _ARTIFACT_WRITTEN_RE.findall(combined)
+    artifact_matches = _ARTIFACT_WRITTEN_RE.findall(stderr)
     artifact_path = artifact_matches[-1] if artifact_matches else None
 
     files, exc_line = _extract_traceback_info(stdout)
@@ -249,6 +275,8 @@ def format_bytes_counterexample(
 
 def _path_in_source_paths(file_path: str, source_paths: Sequence[str]) -> bool:
     norm = file_path.replace("\\", "/")
+    if norm.startswith("<") and norm.endswith(">"):
+        return False
     if f"/{HARNESS_DIR_NAME}/" in norm or norm.startswith(f"{HARNESS_DIR_NAME}/"):
         return False
     if "site-packages/" in norm:
@@ -290,7 +318,7 @@ def is_code_under_test_import_error(
     cut_modules: AbstractSet[str],
 ) -> bool:
     """Return True if a non-artifact failure is caused by importing the code under test."""
-    if parsed.traceback_files and _path_in_source_paths(parsed.traceback_files[-1], source_paths):
+    if any(_path_in_source_paths(path, source_paths) for path in parsed.traceback_files):
         return True
 
     exc_line = parsed.exception_line or ""
@@ -362,45 +390,51 @@ def _try_minimize(
 ) -> tuple[bytes, str]:
     """Try once to shrink a crashing input with libFuzzer ``-minimize_crash=1``."""
     min_dir = ctx.workspace / HARNESS_DIR_NAME / MIN_DIR_NAME
-    _remove_dir_quiet(min_dir)
-    min_dir.mkdir(parents=True, exist_ok=True)
-    if isinstance(ctx.runner, DockerRunner):
-        _grant_container_write_acl(min_dir)
+    try:
+        _remove_dir_quiet(min_dir)
+        min_dir.mkdir(parents=True, exist_ok=True)
+        if isinstance(ctx.runner, DockerRunner):
+            _grant_container_write_acl(min_dir)
 
-    max_time = max(1, math.ceil(minimize_timeout_s))
-    argv = [
-        "python",
-        target_rel,
-        "-minimize_crash=1",
-        f"-max_total_time={max_time}",
-        f"-seed={ctx.task.fuzz_seed}",
-        f"-exact_artifact_path={MIN_ARTIFACT_REL}",
-        f"{ARTIFACTS_REL}/{artifact_name}",
-    ]
-    min_res = ctx.runner.run(argv, timeout_s=minimize_timeout_s, env=env)
-    min_detail = _combine_output(min_res.stdout, min_res.stderr)
+        max_time = max(1, math.ceil(minimize_timeout_s))
+        argv = [
+            "python",
+            target_rel,
+            "-minimize_crash=1",
+            f"-max_total_time={max_time}",
+            f"-seed={ctx.task.fuzz_seed}",
+            f"-exact_artifact_path={MIN_ARTIFACT_REL}",
+            f"{ARTIFACTS_REL}/{artifact_name}",
+        ]
+        min_res = ctx.runner.run(argv, timeout_s=minimize_timeout_s, env=env)
+        min_detail = _combine_output(min_res.stdout, min_res.stderr)
 
-    chosen = original_bytes
-    if not min_res.timed_out:
-        exact_path = ctx.workspace / Path(MIN_ARTIFACT_REL)
-        candidates: list[Path] = []
-        if exact_path.is_file():
-            candidates.append(exact_path)
-        elif min_dir.is_dir():
-            candidates.extend(
-                sorted(
-                    p
-                    for p in min_dir.iterdir()
-                    if p.is_file() and p.name.startswith("minimized-from-")
+        chosen = original_bytes
+        if not min_res.timed_out and min_res.exit_code == 0:
+            exact_path = ctx.workspace / Path(MIN_ARTIFACT_REL)
+            candidates: list[Path] = []
+            if exact_path.is_file():
+                candidates.append(exact_path)
+            elif min_dir.is_dir():
+                candidates.extend(
+                    sorted(
+                        p
+                        for p in min_dir.iterdir()
+                        if p.is_file() and p.name.startswith("minimized-from-")
+                    )
                 )
-            )
-        for cand in candidates:
-            cand_bytes = cand.read_bytes()
-            if len(cand_bytes) < len(chosen):
-                chosen = cand_bytes
+            for cand in candidates:
+                cand_bytes = cand.read_bytes()
+                if len(cand_bytes) < len(chosen):
+                    chosen = cand_bytes
 
-    _remove_dir_quiet(min_dir)
-    return chosen, min_detail
+        return chosen, min_detail
+    except Exception as exc:
+        return original_bytes, (
+            f"minimization failed ({type(exc).__name__}: {exc}); keeping original input"
+        )
+    finally:
+        _remove_dir_quiet(min_dir)
 
 
 class FuzzGate:

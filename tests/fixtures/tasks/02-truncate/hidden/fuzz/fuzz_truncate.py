@@ -5,7 +5,7 @@ import sys
 import atheris
 
 with atheris.instrument_imports():
-    from truncate_pkg import truncate  # noqa: F401
+    from truncate_pkg import truncate  # noqa: F401 - imported here so Atheris instruments it
 from test_props import test_fits_budget
 
 if __name__ == "__main__":
