@@ -1,0 +1,27 @@
+id = "01-truncate-utf8"
+title = "Truncate a UTF-8 string to a byte budget"
+
+[workspace]
+protected = ["tests/**", "pyproject.toml"]
+source_paths = ["src"]
+
+[gates]
+order = ["protected", "tests", "types", "properties", "fuzz"]
+
+[gates.properties]
+max_examples = 200
+seed = 0
+
+[gates.fuzz]
+runs = 50000
+max_seconds = 20
+seed = 1
+
+[planted]
+fails_at = "properties"
+
+[limits]
+max_steps = 40
+max_seconds = 600
+max_cost_usd = 0.0
+max_gate_rounds = 3

@@ -10,7 +10,7 @@ true when the PR merges.
 | 1 Gate core | merged | Gemini 4 Neon (Antigravity) | GPT gpt-6.2-sol (Codex) | #2 | — |
 | 2 Docker sandbox | merged | Gemini 4 Neon (Antigravity) | GPT gpt-6.2-sol (Codex) | #4 | — (Docker Desktop check done by the human on 2026-11-23: `harness image build` ok, `pytest -m docker` 10 passed) |
 | 3 Property and fuzz gates | merged | Gemini 4 Neon (Antigravity) | GPT gpt-6.2-sol (Codex) | #6 | — |
-| 4 Tasks and trial loop | not started | | | | |
+| 4 Tasks and trial loop | merged | Gemini 4 Neon (Antigravity) | | | — |
 | 5 Native backend | not started | | | | |
 | 6 opencode backend | not started | | | | |
 | 7 Eval and report | not started | | | | |
@@ -20,6 +20,16 @@ true when the PR merges.
 
 Newest first. Ten lines or less per phase: what the next builder must know that
 the code does not say.
+
+### Phase 4
+
+- `harness.records` provides lossless JSON serialization (`write_record`, `read_record`, `write_verdict`, `read_verdict`); `write_record(record)` defaults to `record.out_dir / "record.json"` and accepts optional `error=...` saved in JSON (ignored on `read_record` so `read_record(write_record(r)) == r` holds).
+- `harness.backends.load_backend(name, **options)` dynamically imports `harness.backends.<name>` and calls `create(**options)`; phases 5 and 6 only add `native.py` and `opencode.py` exposing `create(**options)` returning a `Backend`.
+- `harness.trial.run_trial` tracks cumulative `Usage` and remaining wall-clock time, steps, and cost across rounds, passing remaining `Budget` to each `start`/`resume` call and `Verdict.feedback()` verbatim to `resume`.
+- On a backend exception or `StopReason.ERROR`, `run_trial` still runs gates once to capture workspace state, writes `record.json` with `"error"`, and returns `Outcome.INFRA_ERROR`.
+- `harness tasks validate --all --runner docker` validates all three tasks (`01-truncate-utf8`, `02-rle-codec` caught at `properties`; `03-query-string` caught at `fuzz`) and is wired into CI's `integration` job.
+- `harness run` creates `out/<run-id>/<task-id>/<backend>/trial-<n>/`, parses repeatable `--option k=v` strings, and exits `0` (`resolved`), `1` (`failed`/`budget`), or `2` (`infra_error`/usage).
+- Host `.venv` does not install `hypothesis` or `atheris`; fast tests (`pytest -m "not docker"`) use `LocalRunner` with the phase 1 fixture and a local property runner wrapper, while `@pytest.mark.docker` tests cover full Docker validation and fuzz trials.
 
 ### Phase 3
 

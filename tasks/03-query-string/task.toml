@@ -1,0 +1,27 @@
+id = "03-query-string"
+title = "Parse and build URL query strings with strict percent-encoding"
+
+[workspace]
+protected = ["tests/**", "pyproject.toml"]
+source_paths = ["src"]
+
+[gates]
+order = ["protected", "tests", "types", "properties", "fuzz"]
+
+[gates.properties]
+max_examples = 200
+seed = 0
+
+[gates.fuzz]
+runs = 100000
+max_seconds = 20
+seed = 1
+
+[planted]
+fails_at = "fuzz"
+
+[limits]
+max_steps = 40
+max_seconds = 600
+max_cost_usd = 0.0
+max_gate_rounds = 3
