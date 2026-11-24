@@ -9,7 +9,7 @@ true when the PR merges.
 | 0 Scaffold and contracts | merged | Claude Fable 5.2 (Claude Code) | — | initial commit | — |
 | 1 Gate core | merged | Gemini 4 Neon (Antigravity) | GPT gpt-6.2-sol (Codex) | #2 | — |
 | 2 Docker sandbox | merged | Gemini 4 Neon (Antigravity) | GPT gpt-6.2-sol (Codex) | #4 | — (Docker Desktop check done by the human on 2026-11-23: `harness image build` ok, `pytest -m docker` 10 passed) |
-| 3 Property and fuzz gates | merged | Gemini 4 Neon (Antigravity) | | #6 | — |
+| 3 Property and fuzz gates | merged | Gemini 4 Neon (Antigravity) | GPT gpt-6.2-sol (Codex) | #6 | — |
 | 4 Tasks and trial loop | not started | | | | |
 | 5 Native backend | not started | | | | |
 | 6 opencode backend | not started | | | | |
