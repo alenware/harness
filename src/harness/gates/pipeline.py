@@ -8,7 +8,9 @@ import traceback
 from collections.abc import Sequence
 
 from harness.contracts import Gate, GateContext, GateResult, Status, Task, Verdict
+from harness.gates.fuzz import FuzzGate
 from harness.gates.hidden_tests import HiddenTestsGate
+from harness.gates.properties import PropertiesGate
 from harness.gates.protected import ProtectedGate
 from harness.gates.typecheck import TypecheckGate
 
@@ -16,6 +18,8 @@ REGISTRY: dict[str, type[Gate]] = {
     "protected": ProtectedGate,
     "tests": HiddenTestsGate,
     "types": TypecheckGate,
+    "properties": PropertiesGate,
+    "fuzz": FuzzGate,
 }
 
 

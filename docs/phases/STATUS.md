@@ -9,7 +9,7 @@ true when the PR merges.
 | 0 Scaffold and contracts | merged | Claude Fable 5.2 (Claude Code) | — | initial commit | — |
 | 1 Gate core | merged | Gemini 4 Neon (Antigravity) | GPT gpt-6.2-sol (Codex) | #2 | — |
 | 2 Docker sandbox | merged | Gemini 4 Neon (Antigravity) | GPT gpt-6.2-sol (Codex) | #4 | — (Docker Desktop check done by the human on 2026-11-23: `harness image build` ok, `pytest -m docker` 10 passed) |
-| 3 Property and fuzz gates | not started | | | | |
+| 3 Property and fuzz gates | merged | Gemini 4 Neon (Antigravity) | GPT gpt-6.2-sol (Codex) | #6 | — |
 | 4 Tasks and trial loop | not started | | | | |
 | 5 Native backend | not started | | | | |
 | 6 opencode backend | not started | | | | |
@@ -20,6 +20,18 @@ true when the PR merges.
 
 Newest first. Ten lines or less per phase: what the next builder must know that
 the code does not say.
+
+### Phase 3
+
+- `PropertiesGate` (`properties`) and `FuzzGate` (`fuzz`) are registered in `REGISTRY` and re-exported from `harness.gates`; `harness gate --runner docker` now runs all five gates.
+- Hypothesis 6.170.17 prints `E   Failing test case: ...` in pytest `--tb=short` (classic versions print `Falsifying example: ...`); `parse_hypothesis_output` handles both plus `ExceptionGroup` sub-exceptions, keeping hidden source in `detail` only.
+- `PropertiesGate` writes `conftest.py` with `derandomize=True`, `database=None`, `deadline=None`, `print_blob=False`; `--hypothesis-seed` is added only when `derandomize=False`.
+- Atheris 3.1.0 `-minimize_crash=1` fails when targets run as `python <target>` because libFuzzer re-execs `argv[0]` via `/bin/sh` without `python` (and Windows bind mounts reject `chmod +x`); `FuzzGate` attempts minimization once under a 10 s cap and falls back to the original artifact bytes.
+- Repeatability holds for both `PropertiesGate` and `FuzzGate` on `02-truncate` (fixed `-seed` and `-runs`): two runs return identical status and counterexamples.
+- Infinite-loop fuzz targets fail via libFuzzer `-timeout=5` (`timeout-*` artifact, `Status.FAIL`) under `fuzz_max_seconds + 40` s; runner timeout (`fuzz_max_seconds + 30` s) returns `Status.ERROR`.
+- `FuzzGate` joins `PYTHONPATH` with `:` for non-`LocalRunner` runners so Windows hosts running `DockerRunner` pass POSIX paths into Linux containers, and applies a POSIX ACL for uid 1000 on `.harness/fuzz-artifacts` and `.harness/fuzz-min` when running under `DockerRunner` on Linux hosts with `euid != 1000` (raising `SandboxError` if `setfacl` is missing or fails).
+- `02-truncate` (`fuzz_runs=20000`, `fuzz_seed=1`) passes all 5 gates on `oracle/` and catches `planted/` at `properties` (non-ASCII counterexample) and `fuzz` (6941 runs) while passing `tests` and `types`.
+- Known debt (accepted): the properties parser can still be confused by text that the code under test prints to stdout; a printed pytest-style test heading can reopen the parser, and a printed `====` banner can end it early and drop a genuine exception note (this exposes only text that the code itself printed, never hidden test source).
 
 ### Phase 2
 
