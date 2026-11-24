@@ -434,7 +434,8 @@ def _try_minimize(
             f"minimization failed ({type(exc).__name__}: {exc}); keeping original input"
         )
     finally:
-        _remove_dir_quiet(min_dir)
+        with contextlib.suppress(OSError):
+            _remove_dir_quiet(min_dir)
 
 
 class FuzzGate:

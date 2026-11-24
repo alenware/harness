@@ -31,6 +31,7 @@ the code does not say.
 - Infinite-loop fuzz targets fail via libFuzzer `-timeout=5` (`timeout-*` artifact, `Status.FAIL`) under `fuzz_max_seconds + 40` s; runner timeout (`fuzz_max_seconds + 30` s) returns `Status.ERROR`.
 - `FuzzGate` joins `PYTHONPATH` with `:` for non-`LocalRunner` runners so Windows hosts running `DockerRunner` pass POSIX paths into Linux containers, and applies a POSIX ACL for uid 1000 on `.harness/fuzz-artifacts` and `.harness/fuzz-min` when running under `DockerRunner` on Linux hosts with `euid != 1000` (raising `SandboxError` if `setfacl` is missing or fails).
 - `02-truncate` (`fuzz_runs=20000`, `fuzz_seed=1`) passes all 5 gates on `oracle/` and catches `planted/` at `properties` (non-ASCII counterexample) and `fuzz` (6941 runs) while passing `tests` and `types`.
+- Known debt (accepted): the properties parser can still be confused by text that the code under test prints to stdout; a printed pytest-style test heading can reopen the parser, and a printed `====` banner can end it early and drop a genuine exception note (this exposes only text that the code itself printed, never hidden test source).
 
 ### Phase 2
 

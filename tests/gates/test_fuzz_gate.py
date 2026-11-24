@@ -6,7 +6,7 @@ import re
 import shutil
 import subprocess
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
 import pytest
@@ -468,6 +468,64 @@ def test_fuzz_gate_minimization_exception_and_nonzero_with_file_keep_original(
     assert res_nz.status is Status.FAIL
     assert res_nz.counterexample is not None
     assert res_nz.counterexample.startswith("b'original-crash-input' (20 bytes)")
+    assert not (ws / ".harness").exists()
+
+
+def test_fuzz_gate_min_dir_cleanup_permission_error_keeps_crash_result(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task_dir, ws = _setup_workspace(tmp_path, overlay="planted")
+    task = load_task(task_dir)
+    min_dir = ws / ".harness" / "fuzz-min"
+    original_bytes = b"original-crash-input"
+
+    class _FailingMinRunner:
+        def run(
+            self,
+            argv: Sequence[str],
+            *,
+            cwd: str = ".",
+            timeout_s: float = 60.0,
+            env: Mapping[str, str] | None = None,
+        ) -> CommandResult:
+            if "-minimize_crash=1" in argv:
+                return CommandResult(tuple(argv), 1, "", "minimize unsupported\n", 0.1)
+            art = ws / ".harness" / "fuzz-artifacts" / "crash-perm"
+            art.write_bytes(original_bytes)
+            return CommandResult(
+                tuple(argv), 77, SAMPLE_ATHERIS_CRASH_STDOUT, SAMPLE_ATHERIS_CRASH_STDERR, 0.5
+            )
+
+    real_rmtree = shutil.rmtree
+    min_dir_removals = 0
+
+    def _flaky_rmtree(
+        path: str | Path,
+        ignore_errors: bool = False,
+        *,
+        onexc: Callable[[Callable[[str], object], str, BaseException], object] | None = None,
+    ) -> None:
+        nonlocal min_dir_removals
+        if Path(path) == min_dir:
+            min_dir_removals += 1
+            if min_dir_removals == 1:
+                raise PermissionError("locked fuzz-min")
+        if onexc is not None:
+            real_rmtree(path, ignore_errors=ignore_errors, onexc=onexc)
+        else:
+            real_rmtree(path, ignore_errors=ignore_errors)
+
+    monkeypatch.setattr(shutil, "rmtree", _flaky_rmtree)
+
+    verdict = run_gates(
+        GateContext(task=task, workspace=ws, runner=_FailingMinRunner()),
+        [FuzzGate()],
+    )
+    assert not verdict.infra_error
+    res = verdict.results[0]
+    assert res.status is Status.FAIL
+    assert res.counterexample == format_bytes_counterexample(original_bytes)
+    assert min_dir_removals == 2
     assert not (ws / ".harness").exists()
 
 
