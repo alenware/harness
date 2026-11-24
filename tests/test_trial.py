@@ -22,6 +22,7 @@ from harness.contracts import (
     Task,
     Turn,
     Usage,
+    Verdict,
 )
 from harness.records import read_record, read_verdict
 from harness.runners.local import LocalRunner
@@ -832,11 +833,6 @@ def test_trial_budget_exhausted_between_rounds_and_resume_exception(tmp_path: Pa
     raw = json.loads((crash_dir / "record.json").read_text(encoding="utf-8"))
     assert "boom on resume" in raw["error"]
 
-    # Existing workspace raises FileExistsError without overwriting prior record.json.
-    with pytest.raises(FileExistsError):
-        run_trial(_local_task_01(max_gate_rounds=2), ScriptedBackend(), LocalRunner, crash_dir)
-    assert read_record(crash_dir / "record.json") == rec_crash
-
     # Invalid max_gate_rounds < 1 raises ValueError AND still writes record.json.
     zero_rounds_dir = tmp_path / "trial-zero"
     with pytest.raises(ValueError, match="max_gate_rounds"):
@@ -911,3 +907,93 @@ def test_cli_run_catches_infra_exception_as_single_line_stderr_exit_2(
     assert len(err_lines) == 1
     assert "RuntimeError" in err_lines[0]
     assert "infra boom" in err_lines[0]
+
+
+def test_trial_deadline_expires_during_feedback_skips_resume(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task = dataclasses.replace(
+        _local_task_01(max_gate_rounds=3),
+        budget=Budget(max_steps=40, max_seconds=5.0, max_cost_usd=0.0, max_gate_rounds=3),
+    )
+    now = [0.0]
+    resume_called = False
+    orig_feedback = Verdict.feedback
+
+    def _slow_feedback(self: Verdict) -> str:
+        now[0] += 10.0
+        return orig_feedback(self)
+
+    monkeypatch.setattr(Verdict, "feedback", _slow_feedback)
+
+    class FailThenNeverResumeBackend:
+        name = "fail-then-never-resume"
+
+        def start(self, task: Task, workspace: Path, budget: Budget, out_dir: Path) -> Turn:
+            now[0] += 1.0
+            return Turn(session="s1", stop_reason=StopReason.DONE, usage=Usage(steps=1))
+
+        def resume(
+            self, session: str, feedback: str, workspace: Path, budget: Budget, out_dir: Path
+        ) -> Turn:
+            nonlocal resume_called
+            resume_called = True
+            raise AssertionError("resume must not be called when deadline expires in feedback()")
+
+    out_dir = tmp_path / "trial-deadline-feedback"
+    record = run_trial(
+        task,
+        FailThenNeverResumeBackend(),
+        LocalRunner,
+        out_dir,
+        clock=lambda: now[0],
+    )
+    assert not resume_called
+    assert record.outcome is Outcome.BUDGET
+    assert record.rounds == 1
+    assert record.first_failed_gate == "tests"
+    assert read_record(out_dir / "record.json") == record
+
+
+def test_trial_preexisting_workspace_and_backend_dirs_are_recreated_fresh(tmp_path: Path) -> None:
+    # (a) Pre-existing workspace/ leads to a normal trial and a record, without stale files.
+    out_ws = tmp_path / "trial-preexisting-ws"
+    stale_ws = out_ws / "workspace"
+    stale_ws.mkdir(parents=True)
+    (stale_ws / "stale.txt").write_text("from an earlier run", encoding="utf-8")
+
+    record_ws = run_trial(
+        _local_task_01(max_gate_rounds=2),
+        ScriptedBackend(steps=["oracle"]),
+        LocalRunner,
+        out_ws,
+    )
+    assert record_ws.outcome is Outcome.RESOLVED
+    assert record_ws.rounds == 1
+    assert not (out_ws / "workspace" / "stale.txt").exists()
+    assert read_record(out_ws / "record.json") == record_ws
+
+    # (b) Stale marker file in pre-existing backend/ is not visible to the backend at start.
+    out_backend = tmp_path / "trial-preexisting-backend"
+    stale_backend_dir = out_backend / "backend"
+    stale_backend_dir.mkdir(parents=True)
+    stale_marker = stale_backend_dir / "stale.marker"
+    stale_marker.write_text("stale backend state", encoding="utf-8")
+
+    seen_at_start: list[Path] = []
+
+    class InspectingBackend(ScriptedBackend):
+        def start(self, task: Task, workspace: Path, budget: Budget, out_dir: Path) -> Turn:
+            seen_at_start.extend(out_dir.rglob("*"))
+            return super().start(task, workspace, budget, out_dir)
+
+    record_backend = run_trial(
+        _local_task_01(max_gate_rounds=2),
+        InspectingBackend(steps=["oracle"]),
+        LocalRunner,
+        out_backend,
+    )
+    assert seen_at_start == []
+    assert not stale_marker.exists()
+    assert record_backend.outcome is Outcome.RESOLVED
+    assert read_record(out_backend / "record.json") == record_backend

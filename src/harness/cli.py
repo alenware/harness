@@ -280,7 +280,7 @@ def _cmd_tasks_list(args: argparse.Namespace) -> int:
     for task_dir in task_dirs:
         try:
             task = load_task(task_dir)
-        except (TaskError, OSError) as exc:
+        except Exception as exc:
             print(f"error: {_format_cli_error(exc)}", file=sys.stderr)
             return EXIT_ERROR
         gates = ",".join(task.gate_order)

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import shutil
+import stat
 import time
 import traceback
 from collections.abc import Callable, Sequence
@@ -34,6 +36,28 @@ _LIMIT_STOP_REASONS: frozenset[StopReason] = frozenset(
         StopReason.COST_LIMIT,
     }
 )
+
+
+def _handle_remove_readonly(
+    func: Callable[[str], object],
+    path: str,
+    exc: BaseException,
+) -> None:
+    """Clear read-only attribute on Windows before retrying removal."""
+    if isinstance(exc, PermissionError):
+        Path(path).chmod(stat.S_IWRITE | stat.S_IREAD)
+        func(path)
+        return
+    raise exc
+
+
+def _remove_path(path: Path) -> None:
+    if not path.exists() and not path.is_symlink():
+        return
+    if path.is_dir() and not path.is_symlink():
+        shutil.rmtree(path, onexc=_handle_remove_readonly)
+    else:
+        path.unlink(missing_ok=True)
 
 
 def _time_remaining(budget: Budget, trial_start: float, now: float) -> float:
@@ -108,8 +132,6 @@ def run_trial(
     """Run one full trial of ``backend`` on ``task`` and write ``record.json``."""
     budget = task.budget
     workspace = out_dir / "workspace"
-    if workspace.exists():
-        raise FileExistsError(f"Workspace destination already exists: {workspace}")
 
     trial_start = clock()
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -148,6 +170,8 @@ def run_trial(
         gates = build_gates(task)
         if not gates:
             raise ValueError(f"Task {task.id!r} configures no gates")
+        _remove_path(workspace)
+        _remove_path(backend_out_dir)
         create_workspace(task, workspace)
         backend_out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -195,8 +219,7 @@ def run_trial(
                 outcome = Outcome.BUDGET
                 break
 
-            now = clock()
-            if _time_remaining(budget, trial_start, now) <= 0.0:
+            if _time_remaining(budget, trial_start, clock()) <= 0.0:
                 outcome = Outcome.BUDGET
                 break
 
@@ -204,16 +227,17 @@ def run_trial(
                 outcome = Outcome.FAILED
                 break
 
-            next_budget = _remaining_budget(budget, trial_start, total_usage, now=now)
-            if next_budget is None:
-                outcome = Outcome.BUDGET
-                break
-
             if turn is None:
                 outcome = Outcome.INFRA_ERROR
                 error_message = "missing session turn before resume"
                 break
+
             feedback = verdict.feedback()
+            next_budget = _remaining_budget(budget, trial_start, total_usage, now=clock())
+            if next_budget is None:
+                outcome = Outcome.BUDGET
+                break
+
             try:
                 turn = backend.resume(
                     turn.session, feedback, workspace, next_budget, backend_out_dir

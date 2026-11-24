@@ -346,3 +346,20 @@ def test_cli_tasks_list_and_validate(tmp_path: Path, capsys: pytest.CaptureFixtu
     assert main(["tasks", "validate", str(sample_copy), "--all"]) == EXIT_ERROR
     assert main(["tasks", "list", "--tasks-dir", str(tmp_path / "missing")]) == EXIT_ERROR
     assert main(["tasks"]) == EXIT_ERROR
+
+
+def test_cli_tasks_list_catches_invalid_utf8_instruction_as_single_line_stderr_exit_2(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    tasks_root = tmp_path / "tasks"
+    tasks_root.mkdir()
+    sample_copy = tasks_root / "01-sample"
+    shutil.copytree(FIXTURE_01, sample_copy)
+    (sample_copy / "instruction.md").write_bytes(b"invalid utf-8 byte: \xff\n")
+
+    code = main(["tasks", "list", "--tasks-dir", str(tasks_root)])
+    assert code == EXIT_ERROR
+    err_lines = [line for line in capsys.readouterr().err.splitlines() if line.strip()]
+    assert len(err_lines) == 1
+    assert "UnicodeDecodeError" in err_lines[0]
