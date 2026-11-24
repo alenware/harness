@@ -32,7 +32,11 @@ Implement `build(pairs: Sequence[tuple[str, str]]) -> str` and
   key and value (empty keys or values are valid, so `"="` parses as
   `[("", "")]`). A segment with no `"="` or more than one `"="` must raise
   `ValueError`.
-- Literal `"+"` is treated as literal `"+"` (not space).
+- Within each key and value, every ASCII character (`0x00`..`0x7F`) other than
+  `"&"`, `"="`, and `"%"` is accepted verbatim as its single ASCII byte
+  (`ord(ch)`). This includes raw ASCII spaces (`0x20`), ASCII control
+  characters (`0x00`..`0x1F`, `0x7F`), literal `"+"` (treated as literal `"+"`,
+  not space), `"?"`, and other reserved or punctuation ASCII characters.
 - Percent-decoding:
   - Every `"%"` must be followed by **two ASCII hexadecimal digits** (`0-9`,
     `A-F`, or `a-f`; both upper and lower case are accepted).

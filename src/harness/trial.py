@@ -36,18 +36,26 @@ _LIMIT_STOP_REASONS: frozenset[StopReason] = frozenset(
 )
 
 
-def _remaining_budget(budget: Budget, trial_start: float, usage: Usage) -> Budget | None:
+def _time_remaining(budget: Budget, trial_start: float, now: float) -> float:
+    """Return remaining wall-clock seconds for the trial."""
+    return max(0.0, budget.max_seconds - (now - trial_start))
+
+
+def _remaining_budget(
+    budget: Budget,
+    trial_start: float,
+    usage: Usage,
+    *,
+    now: float,
+) -> Budget | None:
     """Return the remaining budget for the next turn, or ``None`` if exhausted."""
-    elapsed = time.monotonic() - trial_start
-    remaining_seconds = max(0.0, budget.max_seconds - elapsed)
-    if budget.max_seconds > 0.0 and remaining_seconds <= 0.0:
+    remaining_seconds = _time_remaining(budget, trial_start, now)
+    if remaining_seconds <= 0.0:
         return None
 
-    remaining_steps = budget.max_steps
-    if budget.max_steps > 0:
-        remaining_steps = max(0, budget.max_steps - usage.steps)
-        if remaining_steps <= 0:
-            return None
+    remaining_steps = max(0, budget.max_steps - usage.steps)
+    if remaining_steps <= 0:
+        return None
 
     remaining_cost = budget.max_cost_usd
     if budget.max_cost_usd > 0.0:
@@ -68,16 +76,14 @@ def _run_gate_round(
     workspace: Path,
     runner_factory: Callable[[Path], Runner],
     gates: Sequence[Gate],
-    gates_dir: Path,
-    round_num: int,
 ) -> Verdict:
-    """Run all gates for one round and persist ``gates/round-<r>.json``."""
+    """Run all gates for one round and return the resulting ``Verdict``."""
     try:
         runner = runner_factory(workspace)
         ctx = GateContext(task=task, workspace=workspace, runner=runner)
-        verdict = run_gates(ctx, gates)
+        return run_gates(ctx, gates)
     except Exception as exc:
-        verdict = Verdict(
+        return Verdict(
             results=(
                 GateResult(
                     gate="runner",
@@ -87,8 +93,6 @@ def _run_gate_round(
                 ),
             )
         )
-    write_verdict(verdict, gates_dir / f"round-{round_num}.json")
-    return verdict
 
 
 def run_trial(
@@ -99,28 +103,29 @@ def run_trial(
     *,
     trial: int = 0,
     model: str = "",
+    clock: Callable[[], float] = time.monotonic,
 ) -> RunRecord:
     """Run one full trial of ``backend`` on ``task`` and write ``record.json``."""
     budget = task.budget
-    if budget.max_gate_rounds < 1:
-        raise ValueError(f"budget.max_gate_rounds must be >= 1, got {budget.max_gate_rounds}")
-
     workspace = out_dir / "workspace"
     if workspace.exists():
         raise FileExistsError(f"Workspace destination already exists: {workspace}")
 
-    trial_start = time.monotonic()
+    trial_start = clock()
     out_dir.mkdir(parents=True, exist_ok=True)
     gates_dir = out_dir / "gates"
+    backend_out_dir = out_dir / "backend"
 
     round_verdicts: list[Verdict] = []
     total_usage = Usage()
     outcome = Outcome.INFRA_ERROR
     error_message: str | None = None
     record_written = False
+    finalize_attempted = False
 
     def _finalize() -> RunRecord:
-        nonlocal record_written
+        nonlocal record_written, finalize_attempted
+        finalize_attempted = True
         record = RunRecord(
             task_id=task.id,
             backend=backend.name,
@@ -129,7 +134,7 @@ def run_trial(
             outcome=outcome,
             round_verdicts=tuple(round_verdicts),
             usage=total_usage,
-            duration_s=time.monotonic() - trial_start,
+            duration_s=max(0.0, clock() - trial_start),
             out_dir=out_dir,
         )
         write_record(record, error=error_message)
@@ -137,22 +142,24 @@ def run_trial(
         return record
 
     try:
+        if budget.max_gate_rounds < 1:
+            raise ValueError(f"budget.max_gate_rounds must be >= 1, got {budget.max_gate_rounds}")
+
         gates = build_gates(task)
         if not gates:
             raise ValueError(f"Task {task.id!r} configures no gates")
         create_workspace(task, workspace)
+        backend_out_dir.mkdir(parents=True, exist_ok=True)
 
-        start_budget = Budget(
-            max_steps=budget.max_steps,
-            max_seconds=max(0.0, budget.max_seconds - (time.monotonic() - trial_start)),
-            max_cost_usd=budget.max_cost_usd,
-            max_gate_rounds=budget.max_gate_rounds,
-        )
+        start_budget = _remaining_budget(budget, trial_start, total_usage, now=clock())
+        if start_budget is None:
+            outcome = Outcome.BUDGET
+            return _finalize()
 
         turn: Turn | None = None
         backend_error: str | None = None
         try:
-            turn = backend.start(task, workspace, start_budget, out_dir)
+            turn = backend.start(task, workspace, start_budget, backend_out_dir)
         except Exception as exc:
             backend_error = f"{type(exc).__name__}: {exc}\n{traceback.format_exc()}"
         else:
@@ -161,8 +168,9 @@ def run_trial(
                 backend_error = turn.error or "backend stopped with StopReason.ERROR"
 
         for round_num in range(1, budget.max_gate_rounds + 1):
-            verdict = _run_gate_round(task, workspace, runner_factory, gates, gates_dir, round_num)
+            verdict = _run_gate_round(task, workspace, runner_factory, gates)
             round_verdicts.append(verdict)
+            write_verdict(verdict, gates_dir / f"round-{round_num}.json")
 
             if backend_error is not None:
                 outcome = Outcome.INFRA_ERROR
@@ -187,11 +195,16 @@ def run_trial(
                 outcome = Outcome.BUDGET
                 break
 
+            now = clock()
+            if _time_remaining(budget, trial_start, now) <= 0.0:
+                outcome = Outcome.BUDGET
+                break
+
             if round_num >= budget.max_gate_rounds:
                 outcome = Outcome.FAILED
                 break
 
-            next_budget = _remaining_budget(budget, trial_start, total_usage)
+            next_budget = _remaining_budget(budget, trial_start, total_usage, now=now)
             if next_budget is None:
                 outcome = Outcome.BUDGET
                 break
@@ -202,7 +215,9 @@ def run_trial(
                 break
             feedback = verdict.feedback()
             try:
-                turn = backend.resume(turn.session, feedback, workspace, next_budget, out_dir)
+                turn = backend.resume(
+                    turn.session, feedback, workspace, next_budget, backend_out_dir
+                )
             except Exception as exc:
                 turn = None
                 backend_error = f"{type(exc).__name__}: {exc}\n{traceback.format_exc()}"
@@ -218,5 +233,5 @@ def run_trial(
         _finalize()
         raise
     finally:
-        if not record_written:
+        if not record_written and not finalize_attempted:
             _finalize()

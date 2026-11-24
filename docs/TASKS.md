@@ -77,7 +77,7 @@ A good planted bug has three properties:
    - `02-rle-codec` (`properties`): a truthiness check `if current:` instead of
      `if current is not None:`, silently dropping non-trailing runs of `0x00`.
    - `03-query-string` (`fuzz`): parsing `%XX` with `int(hex_part, 16)`, which
-     accepts Python integer syntax such as `%+1`, `% 1`, and `%_1` instead of
+     accepts Python integer syntax such as `%+1` and `% 1` instead of
      strictly two ASCII hex digits.
 2. **Undetected by example and hidden unit tests.** Both `repo/tests/` and
    `hidden/tests/` (and `types`) must pass on `planted/`. Never weaken

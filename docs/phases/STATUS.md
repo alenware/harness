@@ -30,6 +30,7 @@ the code does not say.
 - `harness tasks validate --all --runner docker` validates all three tasks (`01-truncate-utf8`, `02-rle-codec` caught at `properties`; `03-query-string` caught at `fuzz`) and is wired into CI's `integration` job.
 - `harness run` creates `out/<run-id>/<task-id>/<backend>/trial-<n>/`, parses repeatable `--option k=v` strings, and exits `0` (`resolved`), `1` (`failed`/`budget`), or `2` (`infra_error`/usage).
 - Host `.venv` does not install `hypothesis` or `atheris`; fast tests (`pytest -m "not docker"`) use `LocalRunner` with the phase 1 fixture and a local property runner wrapper, while `@pytest.mark.docker` tests cover full Docker validation and fuzz trials.
+- `Backend.start` receives the full `Task`, so `task.root / "hidden"` is reachable. The scripted backend needs the root to find its overlays. Phases 5 and 6 must confine real backends to the workspace and the backend dir, and must test that confinement.
 
 ### Phase 3
 

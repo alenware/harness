@@ -241,18 +241,31 @@ def _check_planted(
             verdict=verdict,
         )
 
-    if "tests" in task.gate_order:
-        tests_res = next((r for r in verdict.results if r.gate == "tests"), None)
-        if tests_res is None or not tests_res.passed:
-            return CheckResult(
-                name="planted",
-                passed=False,
-                reason=(
-                    f"planted did not pass 'tests' gate "
-                    f"(stopped at '{failure.gate}': {failure.summary})"
-                ),
-                verdict=verdict,
+    tests_res = next((r for r in verdict.results if r.gate == "tests"), None)
+    if tests_res is None:
+        if "tests" not in task.gate_order:
+            reason = "planted did not run 'tests' gate ('tests' is not in gate_order)"
+        else:
+            reason = (
+                f"planted did not reach 'tests' gate "
+                f"(stopped at '{failure.gate}': {failure.summary})"
             )
+        return CheckResult(
+            name="planted",
+            passed=False,
+            reason=reason,
+            verdict=verdict,
+        )
+    if not tests_res.passed:
+        return CheckResult(
+            name="planted",
+            passed=False,
+            reason=(
+                f"planted did not pass 'tests' gate "
+                f"(stopped at '{failure.gate}': {failure.summary})"
+            ),
+            verdict=verdict,
+        )
 
     if failure.gate != expected_gate:
         return CheckResult(

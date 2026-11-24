@@ -260,17 +260,28 @@ def _parse_key_value_options(raw_options: Sequence[str]) -> dict[str, str]:
     return parsed
 
 
+def _format_cli_error(exc: Exception) -> str:
+    text = " ".join(line.strip() for line in str(exc).splitlines() if line.strip())
+    if not text:
+        return type(exc).__name__
+    return f"{type(exc).__name__}: {text}"
+
+
 def _cmd_tasks_list(args: argparse.Namespace) -> int:
     tasks_dir = Path(args.tasks_dir)
     if not tasks_dir.is_dir():
         print(f"error: tasks directory does not exist: {tasks_dir}", file=sys.stderr)
         return EXIT_ERROR
-    task_dirs = discover_tasks(tasks_dir)
+    try:
+        task_dirs = discover_tasks(tasks_dir)
+    except Exception as exc:
+        print(f"error: {_format_cli_error(exc)}", file=sys.stderr)
+        return EXIT_ERROR
     for task_dir in task_dirs:
         try:
             task = load_task(task_dir)
         except (TaskError, OSError) as exc:
-            print(f"error: {exc}", file=sys.stderr)
+            print(f"error: {_format_cli_error(exc)}", file=sys.stderr)
             return EXIT_ERROR
         gates = ",".join(task.gate_order)
         print(f"{task.id}\t{gates}\t{task_dir}")
@@ -292,7 +303,11 @@ def _cmd_tasks_validate(args: argparse.Namespace) -> int:
         if not tasks_dir.is_dir():
             print(f"error: tasks directory does not exist: {tasks_dir}", file=sys.stderr)
             return EXIT_ERROR
-        targets = discover_tasks(tasks_dir)
+        try:
+            targets = discover_tasks(tasks_dir)
+        except Exception as exc:
+            print(f"error: {_format_cli_error(exc)}", file=sys.stderr)
+            return EXIT_ERROR
         if not targets:
             print(f"error: no tasks found under {tasks_dir}", file=sys.stderr)
             return EXIT_ERROR
@@ -306,8 +321,8 @@ def _cmd_tasks_validate(args: argparse.Namespace) -> int:
     for target in targets:
         try:
             tasks.append(load_task(target))
-        except (TaskError, OSError) as exc:
-            print(f"error: {exc}", file=sys.stderr)
+        except Exception as exc:
+            print(f"error: {_format_cli_error(exc)}", file=sys.stderr)
             return EXIT_ERROR
 
     factory = _runner_factory(str(args.runner))
@@ -315,7 +330,11 @@ def _cmd_tasks_validate(args: argparse.Namespace) -> int:
     any_infra_error = False
 
     for task in tasks:
-        report = validate_task(task, factory)
+        try:
+            report = validate_task(task, factory)
+        except Exception as exc:
+            print(f"error: {_format_cli_error(exc)}", file=sys.stderr)
+            return EXIT_ERROR
         status = "VALID" if report.valid else ("ERROR" if report.infra_error else "INVALID")
         print(f"{status} {report.task_id}")
         for check in report.checks:
@@ -389,15 +408,18 @@ def _cmd_run(args: argparse.Namespace) -> int:
     task_dir = Path(args.task_dir)
     try:
         task = load_task(task_dir)
-    except (TaskError, OSError) as exc:
-        print(f"error: {exc}", file=sys.stderr)
+    except Exception as exc:
+        print(f"error: {_format_cli_error(exc)}", file=sys.stderr)
         return EXIT_ERROR
 
     try:
         options = _parse_key_value_options(args.options)
         backend = load_backend(str(args.backend), **options)
     except (BackendError, ValueError, TypeError) as exc:
-        print(f"error: {exc}", file=sys.stderr)
+        print(f"error: {_format_cli_error(exc)}", file=sys.stderr)
+        return EXIT_ERROR
+    except Exception as exc:
+        print(f"error: {_format_cli_error(exc)}", file=sys.stderr)
         return EXIT_ERROR
 
     run_id = f"{datetime.now(UTC).strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:6]}"
@@ -413,8 +435,8 @@ def _cmd_run(args: argparse.Namespace) -> int:
             trial=int(args.trial),
             model=str(args.model),
         )
-    except (OSError, ValueError) as exc:
-        print(f"error: {exc}", file=sys.stderr)
+    except Exception as exc:
+        print(f"error: {_format_cli_error(exc)}", file=sys.stderr)
         return EXIT_ERROR
 
     record_path = record.out_dir / "record.json"

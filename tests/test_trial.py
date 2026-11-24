@@ -5,14 +5,13 @@ from __future__ import annotations
 import dataclasses
 import json
 import shutil
-import time
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 import pytest
 
 from harness.backends import BackendError, load_backend
-from harness.backends.scripted import ScriptedBackend
+from harness.backends.scripted import ScriptedBackend, _resolve_overlay
 from harness.cli import EXIT_ERROR, EXIT_FAILED, EXIT_OK, main
 from harness.contracts import (
     Budget,
@@ -143,6 +142,69 @@ def test_scripted_backend_missing_overlay_and_unknown_session(tmp_path: Path) ->
     bad_resume = backend.resume("no-such-session", "fb", ws, task.budget, tmp_path / "out")
     assert bad_resume.stop_reason is StopReason.ERROR
     assert "unknown scripted session" in bad_resume.error
+
+
+@pytest.mark.parametrize(
+    "bad_step",
+    [
+        "hidden",
+        "HIDDEN",
+        "Hidden",
+        "hidden.",
+        "HIDDEN..",
+        "repo",
+        "REPO",
+        "repo.",
+        ".",
+        "..",
+        "a..b",
+        "../oracle",
+        "a/b",
+        "a\\b",
+        "C:oracle",
+        "oracle:stream",
+        "oracle.",
+    ],
+)
+def test_scripted_backend_rejects_unsafe_step_names_os_independently(bad_step: str) -> None:
+    with pytest.raises(ValueError, match="invalid scripted step"):
+        ScriptedBackend(steps=[bad_step])
+
+
+def test_scripted_backend_rejects_resolved_escape_or_forbidden_target(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task_dir = tmp_path / "01-sample"
+    shutil.copytree(FIXTURE_01, task_dir)
+    task = load_task(task_dir)
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "leak.txt").write_text("secret", encoding="utf-8")
+
+    real_resolve = Path.resolve
+
+    def _fake_resolve(self: Path, strict: bool = False) -> Path:
+        if self.name == "alias_hidden":
+            return real_resolve(task.hidden_dir, strict=strict)
+        if self.name == "alias_repo":
+            return real_resolve(task.repo_dir, strict=strict)
+        if self.name == "alias_outside":
+            return real_resolve(outside, strict=strict)
+        return real_resolve(self, strict=strict)
+
+    monkeypatch.setattr(Path, "resolve", _fake_resolve)
+
+    for alias in ("alias_hidden", "alias_repo", "alias_outside"):
+        with pytest.raises(ValueError, match="invalid scripted overlay path"):
+            _resolve_overlay(task.root, alias)
+
+        backend = ScriptedBackend(steps=[alias])
+        turn = backend.start(task, ws, task.budget, tmp_path / f"out-{alias}")
+        assert turn.stop_reason is StopReason.ERROR
+        assert "invalid scripted overlay path" in turn.error
+        assert list(ws.iterdir()) == []
 
 
 # -------------------------------------------------------------- core trial cases
@@ -361,28 +423,139 @@ def test_trial_stop_on_limit_passing_gates_is_resolved(tmp_path: Path) -> None:
 def test_trial_remaining_time_budget_decreases_and_stops(tmp_path: Path) -> None:
     task = dataclasses.replace(
         _local_task_01(max_gate_rounds=3),
-        budget=Budget(max_steps=40, max_seconds=5.0, max_cost_usd=0.0, max_gate_rounds=3),
+        budget=Budget(max_steps=40, max_seconds=10.0, max_cost_usd=0.0, max_gate_rounds=3),
     )
+    now = [100.0]
     seen_seconds: list[float] = []
 
-    class SlowBackend:
-        name = "slow"
+    class ClockedBackend:
+        name = "clocked"
 
         def start(self, task: Task, workspace: Path, budget: Budget, out_dir: Path) -> Turn:
             seen_seconds.append(budget.max_seconds)
-            time.sleep(0.05)
+            now[0] += 3.0
             return Turn(session="s", stop_reason=StopReason.DONE, usage=Usage(steps=1))
 
         def resume(
             self, session: str, feedback: str, workspace: Path, budget: Budget, out_dir: Path
         ) -> Turn:
             seen_seconds.append(budget.max_seconds)
+            now[0] += 2.0
             return Turn(session=session, stop_reason=StopReason.DONE, usage=Usage(steps=1))
 
-    record = run_trial(task, SlowBackend(), LocalRunner, tmp_path / "trial-time")
+    record = run_trial(
+        task, ClockedBackend(), LocalRunner, tmp_path / "trial-time", clock=lambda: now[0]
+    )
     assert record.outcome is Outcome.FAILED
-    assert len(seen_seconds) == 3
-    assert seen_seconds[0] > seen_seconds[1] > seen_seconds[2]
+    assert seen_seconds == [10.0, 7.0, 5.0]
+    assert record.duration_s == pytest.approx(7.0)
+
+
+def test_trial_time_budget_blocks_start_and_resume_with_injected_clock(tmp_path: Path) -> None:
+    # 1. Zero time budget: start must never be called, outcome is BUDGET, 0 rounds, record written.
+    zero_task = dataclasses.replace(
+        _local_task_01(max_gate_rounds=3),
+        budget=Budget(max_steps=40, max_seconds=0.0, max_cost_usd=0.0, max_gate_rounds=3),
+    )
+    start_called = False
+
+    class NeverStartBackend(ScriptedBackend):
+        def start(self, task: Task, workspace: Path, budget: Budget, out_dir: Path) -> Turn:
+            nonlocal start_called
+            start_called = True
+            return super().start(task, workspace, budget, out_dir)
+
+    zero_dir = tmp_path / "trial-zero-time"
+    zero_rec = run_trial(
+        zero_task,
+        NeverStartBackend(steps=["oracle"]),
+        LocalRunner,
+        zero_dir,
+        clock=lambda: 50.0,
+    )
+    assert not start_called
+    assert zero_rec.outcome is Outcome.BUDGET
+    assert zero_rec.rounds == 0
+    assert read_record(zero_dir / "record.json") == zero_rec
+
+    # 2. Time expires during start while gates fail: resume is never called, round 1 verdict kept.
+    now = [0.0]
+
+    class OverTimeStartBackend:
+        name = "overtime-start"
+
+        def start(self, task: Task, workspace: Path, budget: Budget, out_dir: Path) -> Turn:
+            assert budget.max_seconds == pytest.approx(5.0)
+            now[0] += 6.0
+            return Turn(session="s1", stop_reason=StopReason.DONE, usage=Usage(steps=1))
+
+        def resume(
+            self, session: str, feedback: str, workspace: Path, budget: Budget, out_dir: Path
+        ) -> Turn:
+            raise AssertionError("resume must not be called once time budget is exhausted")
+
+    t_multi = dataclasses.replace(
+        _local_task_01(max_gate_rounds=3),
+        budget=Budget(max_steps=40, max_seconds=5.0, max_cost_usd=0.0, max_gate_rounds=3),
+    )
+    rec_mid = run_trial(
+        t_multi,
+        OverTimeStartBackend(),
+        LocalRunner,
+        tmp_path / "trial-overtime-mid",
+        clock=lambda: now[0],
+    )
+    assert rec_mid.outcome is Outcome.BUDGET
+    assert rec_mid.rounds == 1
+    assert rec_mid.first_failed_gate == "tests"
+
+    # 3. Time expires on the final allowed round while gates fail -> BUDGET (not FAILED).
+    now_last = [0.0]
+    t_one = dataclasses.replace(
+        _local_task_01(max_gate_rounds=1),
+        budget=Budget(max_steps=40, max_seconds=5.0, max_cost_usd=0.0, max_gate_rounds=1),
+    )
+
+    class OverTimeFinalBackend:
+        name = "overtime-final"
+
+        def start(self, task: Task, workspace: Path, budget: Budget, out_dir: Path) -> Turn:
+            now_last[0] += 5.0
+            return Turn(session="s1", stop_reason=StopReason.DONE, usage=Usage(steps=1))
+
+        def resume(
+            self, session: str, feedback: str, workspace: Path, budget: Budget, out_dir: Path
+        ) -> Turn:
+            raise AssertionError("resume must not be called on final round")
+
+    rec_final = run_trial(
+        t_one,
+        OverTimeFinalBackend(),
+        LocalRunner,
+        tmp_path / "trial-overtime-final",
+        clock=lambda: now_last[0],
+    )
+    assert rec_final.outcome is Outcome.BUDGET
+    assert rec_final.rounds == 1
+
+    # 4. Time expires during start while gates pass -> gates keep RESOLVED verdict.
+    now_pass = [0.0]
+
+    class OverTimePassBackend(ScriptedBackend):
+        def start(self, task: Task, workspace: Path, budget: Budget, out_dir: Path) -> Turn:
+            turn = super().start(task, workspace, budget, out_dir)
+            now_pass[0] += 10.0
+            return turn
+
+    rec_pass = run_trial(
+        t_multi,
+        OverTimePassBackend(steps=["oracle"]),
+        LocalRunner,
+        tmp_path / "trial-overtime-pass",
+        clock=lambda: now_pass[0],
+    )
+    assert rec_pass.outcome is Outcome.RESOLVED
+    assert rec_pass.rounds == 1
 
 
 def test_trial_runner_factory_error_is_infra_error(tmp_path: Path) -> None:
@@ -436,14 +609,16 @@ def test_trial_gate_infra_error_stops_immediately(tmp_path: Path) -> None:
 
 
 def test_backend_never_sees_hidden_path_or_content(tmp_path: Path) -> None:
-    """Acceptance test: no argument or workspace file given to backend leaks hidden/."""
+    """Acceptance test: no argument or file in any directory given to backend leaks hidden/."""
     task_dir = tmp_path / "01-sample"
     shutil.copytree(FIXTURE_01, task_dir)
 
     sentinel = "ULTRA_SECRET_HIDDEN_SENTINEL_987654321"
     hidden_test = task_dir / "hidden" / "tests" / "test_clamp.py"
     hidden_test.write_text(
-        f"# {sentinel}\n" + hidden_test.read_text(encoding="utf-8"),
+        hidden_test.read_text(encoding="utf-8")
+        + "\n\ndef test_secret_marker() -> None:\n"
+        + f'    assert clamp(15.0, 0.0, 10.0) == 10.0, "{sentinel}"\n',
         encoding="utf-8",
     )
     task = dataclasses.replace(
@@ -452,18 +627,22 @@ def test_backend_never_sees_hidden_path_or_content(tmp_path: Path) -> None:
     )
 
     recorded_strings: list[str] = []
-    recorded_workspace_files: list[tuple[str, str]] = []
+    recorded_dir_files: list[tuple[str, str, str]] = []
+    received_out_dirs: list[Path] = []
 
-    def _snapshot_workspace(workspace: Path) -> None:
-        for path in sorted(workspace.rglob("*")):
-            rel = path.relative_to(workspace).as_posix()
+    def _snapshot_dir(label: str, directory: Path) -> None:
+        if not directory.exists():
+            return
+        for path in sorted(directory.rglob("*")):
+            rel = path.relative_to(directory).as_posix()
             content = path.read_text(encoding="utf-8", errors="replace") if path.is_file() else ""
-            recorded_workspace_files.append((rel, content))
+            recorded_dir_files.append((label, rel, content))
 
     class RecordingBackend:
         name = "recording"
 
         def start(self, task_arg: Task, workspace: Path, budget: Budget, out_dir: Path) -> Turn:
+            received_out_dirs.append(out_dir)
             recorded_strings.extend(
                 [
                     task_arg.id,
@@ -474,20 +653,30 @@ def test_backend_never_sees_hidden_path_or_content(tmp_path: Path) -> None:
                     str(out_dir),
                 ]
             )
-            _snapshot_workspace(workspace)
+            _snapshot_dir("start:workspace", workspace)
+            _snapshot_dir("start:out_dir", out_dir)
             return Turn(session="rec-1", stop_reason=StopReason.DONE, usage=Usage(steps=1))
 
         def resume(
             self, session: str, feedback: str, workspace: Path, budget: Budget, out_dir: Path
         ) -> Turn:
+            received_out_dirs.append(out_dir)
             recorded_strings.extend([session, feedback, str(workspace), str(out_dir)])
-            _snapshot_workspace(workspace)
+            _snapshot_dir("resume:workspace", workspace)
+            _snapshot_dir("resume:out_dir", out_dir)
             return Turn(session=session, stop_reason=StopReason.DONE, usage=Usage(steps=1))
 
     out_dir = tmp_path / "trial-iso"
     record = run_trial(task, RecordingBackend(), LocalRunner, out_dir)
     assert record.outcome is Outcome.FAILED
     assert record.rounds == 2
+
+    # Sanity check: the marker really ended up in gates/round-1.json (detail) on disk.
+    round1_json = (out_dir / "gates" / "round-1.json").read_text(encoding="utf-8")
+    assert sentinel in round1_json
+
+    # The backend must receive its own isolated directory, never the trial out_dir with gates/.
+    assert received_out_dirs == [out_dir / "backend", out_dir / "backend"]
 
     hidden_path_str = str(task.hidden_dir)
     hidden_posix = task.hidden_dir.as_posix()
@@ -498,10 +687,11 @@ def test_backend_never_sees_hidden_path_or_content(tmp_path: Path) -> None:
         assert ".harness" not in text
         assert "hidden_tests" not in text
 
-    assert recorded_workspace_files
-    for rel, content in recorded_workspace_files:
+    assert recorded_dir_files
+    for _label, rel, content in recorded_dir_files:
         assert "hidden" not in rel
         assert ".harness" not in rel
+        assert "gates" not in rel
         assert sentinel not in content
 
 
@@ -647,11 +837,77 @@ def test_trial_budget_exhausted_between_rounds_and_resume_exception(tmp_path: Pa
         run_trial(_local_task_01(max_gate_rounds=2), ScriptedBackend(), LocalRunner, crash_dir)
     assert read_record(crash_dir / "record.json") == rec_crash
 
-    # Invalid max_gate_rounds < 1 raises ValueError.
+    # Invalid max_gate_rounds < 1 raises ValueError AND still writes record.json.
+    zero_rounds_dir = tmp_path / "trial-zero"
     with pytest.raises(ValueError, match="max_gate_rounds"):
         run_trial(
             _local_task_01(max_gate_rounds=0),
             ScriptedBackend(),
             LocalRunner,
-            tmp_path / "trial-zero",
+            zero_rounds_dir,
         )
+    zero_record_path = zero_rounds_dir / "record.json"
+    assert zero_record_path.is_file()
+    zero_record = read_record(zero_record_path)
+    assert zero_record.outcome is Outcome.INFRA_ERROR
+    assert zero_record.rounds == 0
+    zero_raw = json.loads(zero_record_path.read_text(encoding="utf-8"))
+    assert "max_gate_rounds" in zero_raw["error"]
+
+
+def test_trial_write_verdict_error_preserves_computed_verdict_in_record(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import harness.trial as trial_mod
+
+    def _fail_write_verdict(_verdict: object, _path: Path) -> Path:
+        raise PermissionError("cannot write gate file")
+
+    monkeypatch.setattr(trial_mod, "write_verdict", _fail_write_verdict)
+    out_dir = tmp_path / "trial-write-err"
+    with pytest.raises(PermissionError, match="cannot write gate file"):
+        run_trial(
+            _local_task_01(max_gate_rounds=2),
+            ScriptedBackend(steps=["oracle"]),
+            LocalRunner,
+            out_dir,
+        )
+
+    record_path = out_dir / "record.json"
+    assert record_path.is_file()
+    loaded = read_record(record_path)
+    assert loaded.outcome is Outcome.INFRA_ERROR
+    assert loaded.rounds == 1
+    assert loaded.round_verdicts[0].passed is True
+    raw = json.loads(record_path.read_text(encoding="utf-8"))
+    assert "cannot write gate file" in raw["error"]
+
+
+def test_cli_run_catches_infra_exception_as_single_line_stderr_exit_2(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    import harness.cli as cli_mod
+
+    def _boom(*_args: object, **_kwargs: object) -> object:
+        raise RuntimeError("infra boom\nsecond detail line")
+
+    monkeypatch.setattr(cli_mod, "run_trial", _boom)
+    code = main(
+        [
+            "run",
+            str(FIXTURE_01),
+            "--backend",
+            "scripted",
+            "--out",
+            str(tmp_path / "runs"),
+            "--runner",
+            "local",
+        ]
+    )
+    assert code == EXIT_ERROR
+    err_lines = [line for line in capsys.readouterr().err.splitlines() if line.strip()]
+    assert len(err_lines) == 1
+    assert "RuntimeError" in err_lines[0]
+    assert "infra boom" in err_lines[0]

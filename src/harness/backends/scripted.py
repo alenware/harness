@@ -11,13 +11,13 @@ import json
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 
 from harness.contracts import Budget, StopReason, Task, Turn, Usage
 from harness.workspace import apply_overlay
 
 NOOP_STEP = "noop"
-_FORBIDDEN_STEPS = frozenset({"hidden", ".", ".."})
+_FORBIDDEN_STEP_NAMES = frozenset({"hidden", "repo"})
 
 
 @dataclass
@@ -26,19 +26,41 @@ class _SessionState:
     next_index: int
 
 
+def _validate_step_name(item: object) -> str:
+    if not isinstance(item, str) or not item.strip():
+        raise ValueError("each scripted step must be a non-empty string")
+    step = item.strip()
+    if (
+        "/" in step
+        or "\\" in step
+        or ":" in step
+        or "\x00" in step
+        or step in {".", ".."}
+        or ".." in step
+        or step.endswith(".")
+        or PurePosixPath(step).name != step
+        or PureWindowsPath(step).name != step
+        or step.lower() in _FORBIDDEN_STEP_NAMES
+    ):
+        raise ValueError(f"invalid scripted step: {step!r}")
+    return step
+
+
+def _resolve_overlay(task_root: Path, step: str) -> Path:
+    validated = _validate_step_name(step)
+    resolved_root = task_root.resolve()
+    overlay = (resolved_root / validated).resolve()
+    if overlay.parent != resolved_root or overlay.name.lower() in _FORBIDDEN_STEP_NAMES:
+        raise ValueError(f"invalid scripted overlay path: {step!r}")
+    return overlay
+
+
 def _normalize_steps(steps: Sequence[str] | str) -> tuple[str, ...]:
     if isinstance(steps, str):
-        raw_items = [part.strip() for part in steps.split(",")]
+        raw_items: list[object] = [part.strip() for part in steps.split(",")]
     else:
         raw_items = list(steps)
-    normalized: list[str] = []
-    for item in raw_items:
-        if not isinstance(item, str) or not item.strip():
-            raise ValueError("each scripted step must be a non-empty string")
-        step = item.strip()
-        if step in _FORBIDDEN_STEPS or "/" in step or "\\" in step:
-            raise ValueError(f"invalid scripted step: {step!r}")
-        normalized.append(step)
+    normalized = [_validate_step_name(item) for item in raw_items]
     if not normalized:
         raise ValueError("scripted backend requires at least one step")
     return tuple(normalized)
@@ -76,7 +98,19 @@ class ScriptedBackend:
         }
 
         if step != NOOP_STEP:
-            overlay = task_root / step
+            try:
+                overlay = _resolve_overlay(task_root, step)
+            except ValueError as exc:
+                entry["error"] = str(exc)
+                with trajectory_path.open("a", encoding="utf-8") as fh:
+                    fh.write(json.dumps(entry) + "\n")
+                return Turn(
+                    session=session,
+                    stop_reason=StopReason.ERROR,
+                    usage=Usage(steps=1),
+                    trajectory_path=trajectory_path,
+                    error=str(exc),
+                )
             if not overlay.is_dir():
                 entry["error"] = f"overlay directory does not exist: {overlay}"
                 with trajectory_path.open("a", encoding="utf-8") as fh:

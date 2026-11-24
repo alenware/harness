@@ -7,11 +7,13 @@ Implement `truncate(text: str, max_bytes: int) -> str` in
 
 - Return the **longest prefix** of `text` whose UTF-8 encoding is at most
   `max_bytes` bytes long.
-- Never split a multi-byte UTF-8 character and never emit replacement
-  characters. The returned string must always be an exact prefix of `text`
-  (`text.startswith(result)`), consisting of complete Unicode code points
-  (Python `str` characters) without Unicode normalization or grapheme-cluster
-  grouping.
+- Never split a multi-byte UTF-8 character and never introduce U+FFFD
+  replacement characters (for example via `errors="replace"`). Any U+FFFD
+  character already present in `text` is an ordinary 3-byte UTF-8 code point
+  and must be kept if it fits within `max_bytes`. The returned string must
+  always be an exact prefix of `text` (`text.startswith(result)`), consisting
+  of complete Unicode code points (Python `str` characters) without Unicode
+  normalization or grapheme-cluster grouping.
 - Maximality: if `len(result) < len(text)`, adding the next code point
   (`text[: len(result) + 1]`) must have a UTF-8 encoding strictly longer than
   `max(0, max_bytes)` bytes.

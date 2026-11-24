@@ -262,6 +262,44 @@ def test_validate_empty_gate_order_is_infra_error(tmp_path: Path) -> None:
     assert report.infra_error is True
 
 
+def test_validate_rejects_planted_when_tests_not_in_gate_order(tmp_path: Path) -> None:
+    task_dir = _copy_fixture_local(tmp_path)
+    task: Task = dataclasses.replace(
+        load_task(task_dir),
+        gate_order=("protected", "types", "properties"),
+        planted_fails_at="properties",
+    )
+
+    report = validate_task(task, _LocalPropertiesRunner)
+    assert report.valid is False
+    assert report.infra_error is False
+    planted_check = next(c for c in report.checks if c.name == "planted")
+    assert planted_check.passed is False
+    assert "tests" in planted_check.reason
+
+
+def test_cli_tasks_validate_catches_infra_exception_as_single_line_stderr_exit_2(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    import tempfile
+
+    sample_copy = tmp_path / "01-sample"
+    shutil.copytree(FIXTURE_01, sample_copy)
+
+    def _deny_mkdtemp(*_args: object, **_kwargs: object) -> str:
+        raise PermissionError("temp dir denied")
+
+    monkeypatch.setattr(tempfile, "mkdtemp", _deny_mkdtemp)
+    code = main(["tasks", "validate", str(sample_copy), "--runner", "local"])
+    assert code == EXIT_ERROR
+    err_lines = [line for line in capsys.readouterr().err.splitlines() if line.strip()]
+    assert len(err_lines) == 1
+    assert "PermissionError" in err_lines[0]
+    assert "temp dir denied" in err_lines[0]
+
+
 def test_discover_tasks(tmp_path: Path) -> None:
     _copy_fixture_local(tmp_path, "02-second")
     _copy_fixture_local(tmp_path, "01-first")

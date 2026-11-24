@@ -192,7 +192,7 @@ def record_from_dict(data: Any) -> RunRecord:
 def write_verdict(verdict: Verdict, path: Path) -> Path:
     """Write ``verdict`` as UTF-8 JSON to ``path`` and return ``path``."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    text = json.dumps(verdict_to_dict(verdict), indent=2, ensure_ascii=False) + "\n"
+    text = json.dumps(verdict_to_dict(verdict), indent=2, ensure_ascii=True) + "\n"
     path.write_text(text, encoding="utf-8")
     return path
 
@@ -215,7 +215,7 @@ def write_record(
     """Write ``record`` as UTF-8 JSON (defaulting to ``record.out_dir / 'record.json'``)."""
     target = path if path is not None else record.out_dir / "record.json"
     target.parent.mkdir(parents=True, exist_ok=True)
-    text = json.dumps(record_to_dict(record, error=error), indent=2, ensure_ascii=False) + "\n"
+    text = json.dumps(record_to_dict(record, error=error), indent=2, ensure_ascii=True) + "\n"
     target.write_text(text, encoding="utf-8")
     return target
 

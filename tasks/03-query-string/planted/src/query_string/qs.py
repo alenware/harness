@@ -32,7 +32,7 @@ def _decode_component(text: str) -> str:
             if i + 2 >= n:
                 raise ValueError("truncated percent escape")
             hex_part = text[i + 1 : i + 3]
-            # Planted bug: int(hex_part, 16) accepts signs ('+1'), spaces (' 1'), and '_1'.
+            # Planted bug: int(hex_part, 16) accepts signs ('+1') and spaces (' 1', '1 ').
             try:
                 byte_val = int(hex_part, 16)
             except ValueError as exc:

@@ -94,6 +94,40 @@ def test_write_and_read_record_roundtrip_default_path(tmp_path: Path) -> None:
     assert read_record(written) == record
 
 
+def test_write_and_read_lone_surrogates_roundtrip(tmp_path: Path) -> None:
+    verdict = Verdict(
+        results=(
+            GateResult(
+                gate="fuzz",
+                status=Status.FAIL,
+                summary="bad surrogate \ud800 in output",
+                feedback="counterexample with \udfff",
+                counterexample="\ud800",
+                duration_s=0.5,
+                detail="raw log \ud800 and \udfff",
+            ),
+        )
+    )
+    record = RunRecord(
+        task_id="01-truncate-utf8",
+        backend="scripted",
+        model="model-\ud800",
+        trial=0,
+        outcome=Outcome.FAILED,
+        round_verdicts=(verdict,),
+        usage=Usage(steps=1),
+        duration_s=1.0,
+        out_dir=tmp_path / "trial-surrogate",
+    )
+    verdict_path = write_verdict(verdict, tmp_path / "gates" / "round-1.json")
+    assert read_verdict(verdict_path) == verdict
+
+    record_path = write_record(record, error="error with \ud800")
+    assert read_record(record_path) == record
+    raw = json.loads(record_path.read_text(encoding="utf-8"))
+    assert raw["error"] == "error with \ud800"
+
+
 def test_write_and_read_record_roundtrip_explicit_path_and_error(tmp_path: Path) -> None:
     record = _sample_record(tmp_path / "trial-0")
     custom_path = tmp_path / "nested" / "custom.json"
