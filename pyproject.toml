@@ -4,7 +4,9 @@ version = "0.1.0"
 description = "End-to-end agent harness with property-based and fuzz verification gates, with a native loop and an opencode backend."
 readme = "README.md"
 requires-python = ">=3.12"
-dependencies = []
+dependencies = [
+    "httpx>=0.28.1",
+]
 
 [project.scripts]
 harness = "harness.cli:main"
