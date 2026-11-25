@@ -302,7 +302,7 @@ def _atomic_write_text(path: Path, text: str) -> None:
 
 
 def _spawn_process(argv: Sequence[str], *, cwd: Path) -> subprocess.Popen[bytes]:
-    if os.name == "nt":
+    if sys.platform == "win32":
         return subprocess.Popen(
             list(argv),
             cwd=cwd,
@@ -311,14 +311,15 @@ def _spawn_process(argv: Sequence[str], *, cwd: Path) -> subprocess.Popen[bytes]
             stderr=subprocess.PIPE,
             creationflags=subprocess.CREATE_NEW_PROCESS_GROUP,
         )
-    return subprocess.Popen(
-        list(argv),
-        cwd=cwd,
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        start_new_session=True,
-    )
+    else:
+        return subprocess.Popen(
+            list(argv),
+            cwd=cwd,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            start_new_session=True,
+        )
 
 
 def _normalize_executable(executable: str | Sequence[str]) -> tuple[str, ...]:
