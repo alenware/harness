@@ -1,0 +1,422 @@
+{
+  "info": {
+    "id": "ses_debb4fc93ffe72PlKWq5MJPPrL",
+    "projectID": "530522916965e112c1d2fc23eeb2de060d13fce2",
+    "model": {
+      "id": "deepseek/deepseek-v4.1-flash-1017",
+      "providerID": "openrouter",
+      "variant": "default"
+    },
+    "cost": 0.0033644639999999997,
+    "tokens": {
+      "input": 18896,
+      "output": 336,
+      "reasoning": 102,
+      "cache": {
+        "read": 89088,
+        "write": 0
+      }
+    },
+    "outcome": "succeeded",
+    "time": {
+      "created": 1795636790594,
+      "updated": 1795636798605,
+      "idle": 1795636804161
+    },
+    "title": "spike-01",
+    "location": {
+      "directory": "C:\\Users\\<user>\\AppData\\Local\\Temp\\oc-spike\\work\\01"
+    }
+  },
+  "messages": [
+    {
+      "id": "msg_2144b0555001RpTf2Gc6P9HjZw",
+      "time": {
+        "created": 1795636790830
+      },
+      "text": "\"Create a file named hello.txt containing exactly: hello from spike. Then stop.\"",
+      "files": [],
+      "type": "user"
+    },
+    {
+      "id": "msg_2144b0641001kM1RDUk65iLe67",
+      "time": {
+        "created": 1795636792657,
+        "streamed": 1795636793102,
+        "completed": 1795636793135
+      },
+      "type": "assistant",
+      "agent": "build",
+      "model": {
+        "id": "deepseek/deepseek-v4.1-flash-1017",
+        "providerID": "openrouter",
+        "variant": "default"
+      },
+      "content": [
+        {
+          "type": "reasoning",
+          "text": "The user wants me to create a file named hello.txt with exactly \"hello from spike\". Let me check the working directory first, or just create it. Simple task—use write tool.\n\nLet me check whether the file exists, and write it.",
+          "state": {
+            "reasoningField": "reasoning",
+            "reasoningDetails": [
+              {
+                "type": "reasoning.text",
+                "text": "The user wants me to create a file named hello.txt with exactly \"hello from spike\". Let me check the working directory first, or just create it. Simple task—use write tool.\n\nLet me check whether the file exists, and write it.",
+                "format": "unknown",
+                "index": 0
+              }
+            ]
+          },
+          "time": {
+            "created": 1795636792662,
+            "completed": 1795636793093
+          }
+        },
+        {
+          "type": "tool",
+          "id": "call_a2bba966bfc842e49f061460",
+          "name": "write",
+          "executed": false,
+          "state": {
+            "status": "completed",
+            "input": {
+              "path": "C:\\Users\\<user>\\AppData\\Local\\Temp\\oc-spike\\work\\01\\hello.txt",
+              "content": "hello from spike\n"
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "Created file successfully: hello.txt"
+              }
+            ],
+            "metadata": {
+              "truncated": false
+            }
+          },
+          "time": {
+            "created": 1795636792886,
+            "ran": 1795636793099,
+            "completed": 1795636793132
+          }
+        }
+      ],
+      "finish": "tool-calls",
+      "rawFinish": "tool_calls",
+      "cost": 0.002696568,
+      "tokens": {
+        "input": 17452,
+        "output": 79,
+        "reasoning": 51,
+        "cache": {
+          "read": 256,
+          "write": 0
+        }
+      }
+    },
+    {
+      "id": "msg_2144b0f410013RGnZq9vBOWPa2",
+      "time": {
+        "created": 1795636794279,
+        "streamed": 1795636794603,
+        "completed": 1795636794620
+      },
+      "type": "assistant",
+      "agent": "build",
+      "model": {
+        "id": "deepseek/deepseek-v4.1-flash-1017",
+        "providerID": "openrouter",
+        "variant": "default"
+      },
+      "content": [
+        {
+          "type": "reasoning",
+          "text": "Verify the content.",
+          "state": {
+            "reasoningField": "reasoning",
+            "reasoningDetails": [
+              {
+                "type": "reasoning.text",
+                "text": "Verify the content.",
+                "format": "unknown",
+                "index": 0
+              }
+            ]
+          },
+          "time": {
+            "created": 1795636794283,
+            "completed": 1795636794593
+          }
+        },
+        {
+          "type": "tool",
+          "id": "call_5b8fe006c4ac4c03928905e9",
+          "name": "read",
+          "executed": false,
+          "state": {
+            "status": "completed",
+            "input": {
+              "path": "C:\\Users\\<user>\\AppData\\Local\\Temp\\oc-spike\\work\\01\\hello.txt"
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "Read file C:\\Users\\<user>\\AppData\\Local\\Temp\\oc-spike\\work\\01\\hello.txt, lines 1-1\n1: hello from spike"
+              }
+            ],
+            "metadata": {
+              "truncated": false
+            }
+          },
+          "time": {
+            "created": 1795636794286,
+            "ran": 1795636794600,
+            "completed": 1795636794617
+          }
+        }
+      ],
+      "finish": "tool-calls",
+      "rawFinish": "tool_calls",
+      "cost": 0.00012064200000000001,
+      "tokens": {
+        "input": 191,
+        "output": 60,
+        "reasoning": 5,
+        "cache": {
+          "read": 17664,
+          "write": 0
+        }
+      }
+    },
+    {
+      "id": "msg_2144b150b001qqDL2SrIfFXjlv",
+      "time": {
+        "created": 1795636795916,
+        "streamed": 1795636795958,
+        "completed": 1795636795959
+      },
+      "type": "assistant",
+      "agent": "build",
+      "model": {
+        "id": "deepseek/deepseek-v4.1-flash-1017",
+        "providerID": "openrouter",
+        "variant": "default"
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "Created `hello.txt` with the content `hello from spike`."
+        }
+      ],
+      "finish": "stop",
+      "rawFinish": "stop",
+      "cost": 0.000107742,
+      "tokens": {
+        "input": 305,
+        "output": 14,
+        "reasoning": 1,
+        "cache": {
+          "read": 17664,
+          "write": 0
+        }
+      }
+    },
+    {
+      "id": "msg_2144b1a3b001ch1PDO17Megc5R",
+      "time": {
+        "created": 1795636795963
+      },
+      "type": "idle",
+      "outcome": "succeeded"
+    },
+    {
+      "id": "msg_2144b21b70014CP7vmtUTIeSLy",
+      "time": {
+        "created": 1795636798652
+      },
+      "text": "\"Append a second line with the word resumed to hello.txt. Then stop.\"",
+      "files": [],
+      "type": "user"
+    },
+    {
+      "id": "msg_2144b24cd001uOUPe9xCh4ESMM",
+      "time": {
+        "created": 1795636799816,
+        "streamed": 1795636800344,
+        "completed": 1795636800379
+      },
+      "type": "assistant",
+      "agent": "build",
+      "model": {
+        "id": "deepseek/deepseek-v4.1-flash-1017",
+        "providerID": "openrouter",
+        "variant": "default"
+      },
+      "content": [
+        {
+          "type": "reasoning",
+          "text": "Simple append. Read it already, append \"resumed\".\n\nUse edit tool: replace \"hello from spike\\n\" with \"hello from spike\\nresumed\\n\". Since file content is exact, use edit.",
+          "state": {
+            "reasoningField": "reasoning",
+            "reasoningDetails": [
+              {
+                "type": "reasoning.text",
+                "text": "Simple append. Read it already, append \"resumed\".\n\nUse edit tool: replace \"hello from spike\\n\" with \"hello from spike\\nresumed\\n\". Since file content is exact, use edit.",
+                "format": "unknown",
+                "index": 0
+              }
+            ]
+          },
+          "time": {
+            "created": 1795636799822,
+            "completed": 1795636800333
+          }
+        },
+        {
+          "type": "tool",
+          "id": "call_5a8db586d18146c3b381d5f6",
+          "name": "edit",
+          "executed": false,
+          "state": {
+            "status": "completed",
+            "input": {
+              "path": "C:\\Users\\<user>\\AppData\\Local\\Temp\\oc-spike\\work\\01\\hello.txt",
+              "oldString": "hello from spike\n",
+              "newString": "hello from spike\nresumed\n"
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "Edited hello.txt (1 replacement)"
+              }
+            ],
+            "metadata": {
+              "files": [
+                {
+                  "file": "hello.txt",
+                  "patch": "Index: hello.txt\n===================================================================\n--- hello.txt\n+++ hello.txt\n@@ -1,1 +1,2 @@\n hello from spike\n+resumed\n",
+                  "status": "modified",
+                  "additions": 1,
+                  "deletions": 0
+                }
+              ],
+              "truncated": false
+            }
+          },
+          "time": {
+            "created": 1795636800015,
+            "ran": 1795636800340,
+            "completed": 1795636800374
+          }
+        }
+      ],
+      "finish": "tool-calls",
+      "rawFinish": "tool_calls",
+      "cost": 0.00019159199999999998,
+      "tokens": {
+        "input": 340,
+        "output": 103,
+        "reasoning": 43,
+        "cache": {
+          "read": 17664,
+          "write": 0
+        }
+      }
+    },
+    {
+      "id": "msg_2144b2b93001uS81Ei4ISlA8JP",
+      "time": {
+        "created": 1795636801618,
+        "streamed": 1795636801816,
+        "completed": 1795636801829
+      },
+      "type": "assistant",
+      "agent": "build",
+      "model": {
+        "id": "deepseek/deepseek-v4.1-flash-1017",
+        "providerID": "openrouter",
+        "variant": "default"
+      },
+      "content": [
+        {
+          "type": "tool",
+          "id": "call_17cb52eef4f544f3b3fc55e5",
+          "name": "read",
+          "executed": false,
+          "state": {
+            "status": "completed",
+            "input": {
+              "path": "C:\\Users\\<user>\\AppData\\Local\\Temp\\oc-spike\\work\\01\\hello.txt"
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "Read file C:\\Users\\<user>\\AppData\\Local\\Temp\\oc-spike\\work\\01\\hello.txt, lines 1-2\n1: hello from spike\n2: resumed"
+              }
+            ],
+            "metadata": {
+              "truncated": false
+            }
+          },
+          "time": {
+            "created": 1795636801623,
+            "ran": 1795636801813,
+            "completed": 1795636801827
+          }
+        }
+      ],
+      "finish": "tool-calls",
+      "rawFinish": "tool_calls",
+      "cost": 0.00012741,
+      "tokens": {
+        "input": 247,
+        "output": 60,
+        "reasoning": 1,
+        "cache": {
+          "read": 17920,
+          "write": 0
+        }
+      }
+    },
+    {
+      "id": "msg_2144b3138001cJvsxaay4mHMay",
+      "time": {
+        "created": 1795636804082,
+        "streamed": 1795636804156,
+        "completed": 1795636804158
+      },
+      "type": "assistant",
+      "agent": "build",
+      "model": {
+        "id": "deepseek/deepseek-v4.1-flash-1017",
+        "providerID": "openrouter",
+        "variant": "default"
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "`hello.txt` now has two lines: `hello from spike` and `resumed`."
+        }
+      ],
+      "finish": "stop",
+      "rawFinish": "stop",
+      "cost": 0.00012051,
+      "tokens": {
+        "input": 361,
+        "output": 20,
+        "reasoning": 1,
+        "cache": {
+          "read": 17920,
+          "write": 0
+        }
+      }
+    },
+    {
+      "id": "msg_2144b3a410011caoTvfVOqtLi4",
+      "time": {
+        "created": 1795636804161
+      },
+      "type": "idle",
+      "outcome": "succeeded"
+    }
+  ]
+}

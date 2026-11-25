@@ -1,0 +1,31 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "permissions": [
+    { "action": "read", "resource": "*", "effect": "allow" },
+    { "action": "edit", "resource": "*", "effect": "allow" },
+    { "action": "shell", "resource": "*", "effect": "allow" },
+    { "action": "external_directory", "resource": "*", "effect": "deny" },
+    { "action": "read", "resource": ".harness/**", "effect": "deny" },
+    { "action": "edit", "resource": ".harness/**", "effect": "deny" },
+    { "action": "edit", "resource": "opencode.jsonc", "effect": "deny" },
+    { "action": "edit", "resource": ".opencode/**", "effect": "deny" }
+  ],
+  "mcp": {
+    "timeout": {
+      "startup": 45000,
+      "catalog": 30000,
+      "execution": 600000
+    },
+    "servers": {
+      "gates": {
+        "type": "local",
+        "command": ["python", "-m", "harness.mcp_server"],
+        "cwd": ".",
+        "environment": {
+          "HARNESS_IMAGE": "{env:HARNESS_IMAGE}"
+        },
+        "disabled": true
+      }
+    }
+  }
+}
