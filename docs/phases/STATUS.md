@@ -11,7 +11,7 @@ true when the PR merges.
 | 2 Docker sandbox | merged | Gemini 4 Neon (Antigravity) | GPT gpt-6.2-sol (Codex) | #4 | — (Docker Desktop check done by the human on 2026-11-23: `harness image build` ok, `pytest -m docker` 10 passed) |
 | 3 Property and fuzz gates | merged | Gemini 4 Neon (Antigravity) | GPT gpt-6.2-sol (Codex) | #6 | — |
 | 4 Tasks and trial loop | merged | Gemini 4 Neon (Antigravity) | GPT gpt-6.2-sol (Codex) | #7 | — |
-| 5 Native backend | not started | | | | |
+| 5 Native backend | merged | Gemini 4 Neon (Antigravity) | GPT gpt-6.2-sol (Codex) | #8 | pending (human): real-model run (`uv run harness run tasks/01-truncate-utf8 --backend native --runner docker`) |
 | 6 opencode backend | not started | | | | |
 | 7 Eval and report | not started | | | | |
 | 8 Ten tasks, pilot, publication | not started | | | | |
@@ -20,6 +20,18 @@ true when the PR merges.
 
 Newest first. Ten lines or less per phase: what the next builder must know that
 the code does not say.
+
+### Phase 5
+
+- `harness.backends.native.create(runner_factory=None, client=None, **options)` provides `--backend native` via `load_backend`; default client is `OpenAICompatClient.from_env()` and default `bash` runner is `DockerRunner(workspace, network=False)`.
+- `OpenAICompatClient` reads only `HARNESS_BASE_URL`, `HARNESS_API_KEY`, and `HARNESS_MODEL` from env (never opens `.env`), retries 429/5xx with backoff up to 3 attempts, raises `ProviderError` on other errors (including transport errors), and redacts the key from `repr`, error text, replies, and `trajectory.jsonl`.
+- `HARNESS_PRICE_IN` and `HARNESS_PRICE_OUT` (USD per 1M tokens) must both be set or both omitted; without prices, `cost_usd=0.0`, `Usage.known=True` (when tokens are reported), cost limit is inactive, and the `trajectory.jsonl` header records `cost_limit_applied: false`.
+- `ToolExecutor` confines paths to workspace after resolving symlinks (including intermediate prefixes), hides and blocks `.harness/`, refuses writes matching `task.protected` naming the rule, caps `view` at 400 lines, caps `bash` at 120s, and truncates outputs over 8,000 chars; bad model input never raises, while runner infrastructure errors propagate.
+- `NativeBackend` reads only `task.id`, `task.instruction`, and `task.protected`; `resume` continues the conversation from memory or reloads from `out_dir / "trajectory.jsonl"`, restoring elapsed time and enforcing cumulative session limits without double-counting under `run_trial`.
+- `trajectory.jsonl` is atomically written (`flush` + `fsync` + `os.replace`) after every header, resume, trim, step, and error event in `out_dir` (`out_dir / "backend"` under `run_trial`), and reload tolerates an unterminated trailing line.
+- `httpx` was added to `pyproject.toml` and `uv.lock`; all CI tests run offline via `ScriptedClient`, `httpx.MockTransport`, and fake `Runner`s without Docker or host `bash`.
+- Known debt (accepted): key redaction matches the exact key string only; a key containing JSON-escaped characters such as `"` or appearing in the task instruction is not redacted (real keys are alphanumeric).
+- Known debt (accepted): when the provider repeats a tool call id, trim replay identifies results by call id only.
 
 ### Phase 4
 
