@@ -11,7 +11,7 @@ true when the PR merges.
 | 2 Docker sandbox | merged | Gemini 4 Neon (Antigravity) | GPT gpt-6.2-sol (Codex) | #4 | — (Docker Desktop check done by the human on 2026-11-23: `harness image build` ok, `pytest -m docker` 10 passed) |
 | 3 Property and fuzz gates | merged | Gemini 4 Neon (Antigravity) | GPT gpt-6.2-sol (Codex) | #6 | — |
 | 4 Tasks and trial loop | merged | Gemini 4 Neon (Antigravity) | GPT gpt-6.2-sol (Codex) | #7 | — |
-| 5 Native backend | merged | Gemini 4 Neon (Antigravity) | — | pending | Real-model run (`uv run harness run tasks/01-truncate-utf8 --backend native --runner docker`) |
+| 5 Native backend | merged | Gemini 4 Neon (Antigravity) | GPT gpt-6.2-sol (Codex) | #8 | pending (human): real-model run (`uv run harness run tasks/01-truncate-utf8 --backend native --runner docker`) |
 | 6 opencode backend | not started | | | | |
 | 7 Eval and report | not started | | | | |
 | 8 Ten tasks, pilot, publication | not started | | | | |
