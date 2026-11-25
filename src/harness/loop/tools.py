@@ -359,6 +359,11 @@ def _parse_arguments(raw_arguments: str) -> tuple[dict[str, Any] | None, str | N
             f"Error: invalid JSON in tool arguments ({exc.msg} at position {exc.pos}). "
             "Pass a valid JSON object matching the tool schema."
         )
+    except (ValueError, RecursionError) as exc:
+        return None, (
+            f"Error: invalid JSON in tool arguments ({exc}). "
+            "Pass a valid JSON object matching the tool schema."
+        )
     if not isinstance(parsed, dict):
         return None, (
             "Error: tool arguments must be a JSON object, "

@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import tempfile
+import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -15,6 +17,19 @@ from harness.contracts import Budget
 from harness.loop.client import ToolCall
 
 TRAJECTORY_FILENAME = "trajectory.jsonl"
+_REPLACE_RETRY_DELAYS_S: tuple[float, ...] = (0.05, 0.1, 0.2, 0.3, 0.35)
+
+
+def _default_replace(src: Path, dst: Path) -> None:
+    src.replace(dst)
+
+
+def _complete_lines_prefix(raw_bytes: bytes) -> bytes:
+    """Return bytes up to and including the last newline, dropping any unterminated tail."""
+    last_nl = raw_bytes.rfind(b"\n")
+    if last_nl == -1:
+        return b""
+    return raw_bytes[: last_nl + 1]
 
 
 def _utc_now_iso() -> str:
@@ -74,7 +89,7 @@ class ReloadedSession:
     used_cost_usd: float
     used_duration_s: float
     next_turn_index: int
-    started_mono: float | None = None
+    started_wall: float | None = None
     wall_elapsed_s: float = 0.0
 
 
@@ -86,13 +101,30 @@ class TrajectoryWriter:
         path: Path,
         *,
         redactor: Callable[[str], str] | None = None,
+        sleep: Callable[[float], None] = time.sleep,
+        replace: Callable[[Path, Path], object] | None = None,
     ) -> None:
         self._path = path
         self._redactor = redactor
+        self._sleep = sleep
+        self._replace: Callable[[Path, Path], object] = (
+            replace if replace is not None else _default_replace
+        )
 
     @property
     def path(self) -> Path:
         return self._path
+
+    def _replace_with_retry(self, src: Path, dst: Path) -> None:
+        # On Windows, os.replace can transiently raise PermissionError (WinError 5)
+        # while another process holds the target open for reading.
+        for delay in _REPLACE_RETRY_DELAYS_S:
+            try:
+                self._replace(src, dst)
+                return
+            except PermissionError:
+                self._sleep(delay)
+        self._replace(src, dst)
 
     def _write_line(self, record: Mapping[str, Any], *, replace_existing: bool = False) -> None:
         self._path.parent.mkdir(parents=True, exist_ok=True)
@@ -100,7 +132,10 @@ class TrajectoryWriter:
         if self._redactor is not None:
             serialized = self._redactor(serialized)
         line_bytes = (serialized + "\n").encode("utf-8")
-        existing = b"" if replace_existing or not self._path.exists() else self._path.read_bytes()
+        if replace_existing or not self._path.exists():
+            existing = b""
+        else:
+            existing = _complete_lines_prefix(self._path.read_bytes())
 
         tmp_path: Path | None = None
         try:
@@ -117,7 +152,7 @@ class TrajectoryWriter:
                 tmp_fh.write(line_bytes)
                 tmp_fh.flush()
                 os.fsync(tmp_fh.fileno())
-            tmp_path.replace(self._path)
+            self._replace_with_retry(tmp_path, self._path)
             tmp_path = None
         finally:
             if tmp_path is not None:
@@ -134,7 +169,7 @@ class TrajectoryWriter:
         cost_limit_applied: bool,
         protected: Sequence[str],
         initial_messages: Sequence[Mapping[str, Any]],
-        started_mono: float | None = None,
+        started_wall: float | None = None,
     ) -> None:
         """Create ``trajectory.jsonl`` atomically with its first header line."""
         cost_note = (
@@ -155,8 +190,8 @@ class TrajectoryWriter:
             "initial_messages": [dict(m) for m in initial_messages],
             "started_at": _utc_now_iso(),
         }
-        if started_mono is not None:
-            header["started_mono"] = started_mono
+        if started_wall is not None:
+            header["started_wall"] = started_wall
         self._write_line(header, replace_existing=True)
 
     def write_trim(
@@ -280,11 +315,13 @@ def load_trajectory(
     terminating newline is ignored so interrupted files can still be reloaded.
     """
     entries: list[dict[str, Any]] = []
-    raw_lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
-    if ignore_incomplete_last_line and raw_lines and not raw_lines[-1].endswith(("\n", "\r")):
-        raw_lines = raw_lines[:-1]
-    for raw_line in raw_lines:
-        line = raw_line.strip()
+    # Split on raw newline bytes before UTF-8 decoding so an interrupted tail
+    # cut halfway through a multi-byte character is dropped cleanly.
+    raw_chunks = path.read_bytes().split(b"\n")
+    if ignore_incomplete_last_line:
+        raw_chunks = raw_chunks[:-1]
+    for raw_chunk in raw_chunks:
+        line = raw_chunk.decode("utf-8").strip()
         if not line:
             continue
         parsed = json.loads(line)
@@ -322,12 +359,12 @@ def reload_session_from_trajectory(path: Path, session: str) -> ReloadedSession 
     raw_protected = header.get("protected")
     protected = tuple(str(p) for p in raw_protected) if isinstance(raw_protected, list) else ()
 
-    raw_started_mono = header.get("started_mono")
-    started_mono = (
-        float(raw_started_mono)
-        if isinstance(raw_started_mono, (int, float)) and not isinstance(raw_started_mono, bool)
-        else None
-    )
+    raw_started_wall = header.get("started_wall")
+    started_wall: float | None = None
+    if isinstance(raw_started_wall, (int, float)) and not isinstance(raw_started_wall, bool):
+        candidate_wall = float(raw_started_wall)
+        if math.isfinite(candidate_wall):
+            started_wall = candidate_wall
     wall_elapsed_s = _wall_elapsed_since(header.get("started_at"))
 
     used_steps = 0
@@ -407,6 +444,6 @@ def reload_session_from_trajectory(path: Path, session: str) -> ReloadedSession 
         used_cost_usd=used_cost_usd,
         used_duration_s=used_duration_s,
         next_turn_index=max_turn_seen + 1,
-        started_mono=started_mono,
+        started_wall=started_wall,
         wall_elapsed_s=wall_elapsed_s,
     )

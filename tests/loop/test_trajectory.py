@@ -112,7 +112,7 @@ def test_trajectory_atomic_write_fault_and_reload_ignores_unterminated_last_line
         cost_limit_applied=False,
         protected=(),
         initial_messages=[{"role": "system", "content": "sys"}],
-        started_mono=100.0,
+        started_wall=100.0,
     )
     writer.write_step(
         session="sess-atomic",
@@ -174,4 +174,133 @@ def test_trajectory_atomic_write_fault_and_reload_ignores_unterminated_last_line
     reloaded = reload_session_from_trajectory(traj_path, "sess-atomic")
     assert reloaded is not None
     assert reloaded.used_steps == 1
-    assert reloaded.started_mono == 100.0
+    assert reloaded.started_wall == 100.0
+
+
+def test_trajectory_recovers_mid_multibyte_utf8_tail_and_drops_it_on_next_write(
+    tmp_path: Path,
+) -> None:
+    traj_path = tmp_path / TRAJECTORY_FILENAME
+    writer = TrajectoryWriter(traj_path)
+    budget = Budget(max_steps=5, max_seconds=60.0)
+    writer.write_header(
+        session="sess-utf8",
+        task_id="01-sample",
+        model="demo",
+        limits=budget,
+        pricing_configured=False,
+        cost_limit_applied=False,
+        protected=(),
+        initial_messages=[{"role": "system", "content": "sys"}],
+        started_wall=1_700_000_000.0,
+    )
+    writer.write_step(
+        session="sess-utf8",
+        turn=0,
+        step=1,
+        response_text="first step",
+        finish_reason="stop",
+        tool_calls=(),
+        tool_results=(),
+        input_tokens=10,
+        output_tokens=5,
+        cost_usd=0.0,
+        duration_s=0.5,
+    )
+    valid_prefix = traj_path.read_bytes()
+
+    # Truncate final line halfway through a multi-byte UTF-8 sequence (first 2 bytes of U+1F680).
+    traj_path.write_bytes(valid_prefix + b'{"type": "step", "response": {"text": "cut \xf0\x9f')
+
+    reloaded = reload_session_from_trajectory(traj_path, "sess-utf8")
+    assert reloaded is not None
+    assert reloaded.used_steps == 1
+    assert reloaded.started_wall == 1_700_000_000.0
+
+    # Writing a new step must drop the unterminated tail so every line of the result parses.
+    writer.write_step(
+        session="sess-utf8",
+        turn=1,
+        step=2,
+        response_text="recovered step",
+        finish_reason="stop",
+        tool_calls=(),
+        tool_results=(),
+        input_tokens=12,
+        output_tokens=6,
+        cost_usd=0.0,
+        duration_s=0.4,
+    )
+
+    entries = load_trajectory(traj_path)
+    assert [e["type"] for e in entries] == ["header", "step", "step"]
+    assert entries[2]["response"]["text"] == "recovered step"
+    for line in traj_path.read_text(encoding="utf-8").splitlines():
+        assert isinstance(json.loads(line), dict)
+
+    reloaded_after = reload_session_from_trajectory(traj_path, "sess-utf8")
+    assert reloaded_after is not None
+    assert reloaded_after.used_steps == 2
+
+
+def test_trajectory_replace_retries_permission_error_and_raises_after_exhaustion(
+    tmp_path: Path,
+) -> None:
+    traj_path = tmp_path / TRAJECTORY_FILENAME
+    sleeps: list[float] = []
+    attempts = [0]
+
+    def _flaky_replace(src: Path, dst: Path) -> None:
+        attempts[0] += 1
+        if attempts[0] <= 2:
+            raise PermissionError(13, "Access is denied (WinError 5)")
+        src.replace(dst)
+
+    writer = TrajectoryWriter(traj_path, sleep=sleeps.append, replace=_flaky_replace)
+    writer.write_header(
+        session="sess-retry",
+        task_id="01-sample",
+        model="demo",
+        limits=Budget(max_steps=5, max_seconds=60.0),
+        pricing_configured=False,
+        cost_limit_applied=False,
+        protected=(),
+        initial_messages=[{"role": "system", "content": "sys"}],
+    )
+    assert attempts[0] == 3
+    assert len(sleeps) == 2
+    assert [e["type"] for e in load_trajectory(traj_path)] == ["header"]
+    assert [p.name for p in tmp_path.iterdir()] == [TRAJECTORY_FILENAME]
+
+    # Persistent PermissionError retries for ~1s total, cleans up temp file, and raises.
+    before_bytes = traj_path.read_bytes()
+    exhaust_sleeps: list[float] = []
+    exhaust_attempts = [0]
+
+    def _always_denied(_src: Path, _dst: Path) -> None:
+        exhaust_attempts[0] += 1
+        raise PermissionError(13, "Access is denied (WinError 5)")
+
+    failing_writer = TrajectoryWriter(
+        traj_path,
+        sleep=exhaust_sleeps.append,
+        replace=_always_denied,
+    )
+    with pytest.raises(PermissionError, match="WinError 5"):
+        failing_writer.write_step(
+            session="sess-retry",
+            turn=0,
+            step=1,
+            response_text="blocked",
+            finish_reason="stop",
+            tool_calls=(),
+            tool_results=(),
+            input_tokens=5,
+            output_tokens=2,
+            cost_usd=0.0,
+            duration_s=0.1,
+        )
+    assert exhaust_attempts[0] == len(exhaust_sleeps) + 1
+    assert sum(exhaust_sleeps) == pytest.approx(1.0)
+    assert traj_path.read_bytes() == before_bytes
+    assert [p.name for p in tmp_path.iterdir()] == [TRAJECTORY_FILENAME]

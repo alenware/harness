@@ -69,6 +69,7 @@ class NativeBackend:
         pricing: Pricing | None = None,
         max_context_chars: int = DEFAULT_MAX_CONTEXT_CHARS,
         clock: Callable[[], float] = time.monotonic,
+        wall_clock: Callable[[], float] = time.time,
         model: str | None = None,
     ) -> None:
         if max_context_chars <= 0:
@@ -80,6 +81,7 @@ class NativeBackend:
         self._pricing = pricing if pricing is not None else Pricing.from_env()
         self._max_context_chars = max_context_chars
         self._clock = clock
+        self._wall_clock = wall_clock
         self._model = model if model is not None else str(getattr(client, "model", ""))
         sanitize_fn = getattr(client, "sanitize_text", None)
         self._redactor: Callable[[str], str] | None = sanitize_fn if callable(sanitize_fn) else None
@@ -111,6 +113,7 @@ class NativeBackend:
         ]
 
         started_mono = self._clock()
+        started_wall = self._wall_clock()
         out_dir.mkdir(parents=True, exist_ok=True)
         trajectory = TrajectoryWriter(out_dir / TRAJECTORY_FILENAME, redactor=self._redactor)
         trajectory.write_header(
@@ -122,7 +125,7 @@ class NativeBackend:
             cost_limit_applied=self._pricing.configured and budget.max_cost_usd > 0.0,
             protected=protected,
             initial_messages=messages,
-            started_mono=started_mono,
+            started_wall=started_wall,
         )
 
         state = _SessionState(
@@ -170,10 +173,11 @@ class NativeBackend:
         if reloaded is None:
             return None
         now = self._clock()
-        if reloaded.started_mono is not None and now >= reloaded.started_mono:
-            elapsed = max(reloaded.used_duration_s, now - reloaded.started_mono)
+        if reloaded.started_wall is not None:
+            wall_elapsed = max(0.0, self._wall_clock() - reloaded.started_wall)
         else:
-            elapsed = max(reloaded.used_duration_s, reloaded.wall_elapsed_s)
+            wall_elapsed = reloaded.wall_elapsed_s
+        elapsed = max(reloaded.used_duration_s, wall_elapsed)
         state = _SessionState(
             session=reloaded.session,
             task_id=reloaded.task_id,
@@ -306,6 +310,7 @@ def create(
     raw_pricing = remaining.pop("pricing", None)
     raw_max_context = remaining.pop("max_context_chars", DEFAULT_MAX_CONTEXT_CHARS)
     raw_clock = remaining.pop("clock", time.monotonic)
+    raw_wall_clock = remaining.pop("wall_clock", time.time)
     raw_model = remaining.pop("model", None)
 
     if remaining:
@@ -316,6 +321,8 @@ def create(
         raise ValueError(f"pricing must be a Pricing instance, got {type(raw_pricing).__name__}")
     if not callable(raw_clock):
         raise ValueError("clock must be callable")
+    if not callable(raw_wall_clock):
+        raise ValueError("wall_clock must be callable")
     if raw_model is not None and not isinstance(raw_model, str):
         raise ValueError("model must be a string")
 
@@ -327,5 +334,6 @@ def create(
         pricing=raw_pricing,
         max_context_chars=max_context_chars,
         clock=raw_clock,
+        wall_clock=raw_wall_clock,
         model=raw_model,
     )

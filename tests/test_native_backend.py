@@ -567,6 +567,8 @@ def test_native_resume_exhausted_time_cost_and_step_limits_and_option_errors(
         create(client=ScriptedClient([]), pricing="invalid")
     with pytest.raises(ValueError, match="clock"):
         create(client=ScriptedClient([]), clock="not-callable")
+    with pytest.raises(ValueError, match="wall_clock"):
+        create(client=ScriptedClient([]), wall_clock="not-callable")
     with pytest.raises(ValueError, match="model"):
         create(client=ScriptedClient([]), model=123)
     with pytest.raises(ValueError, match="max_context_chars"):
@@ -691,59 +693,74 @@ def test_echoing_provider_reply_redacts_api_key_in_trajectory_and_next_request(
     assert MARKER_KEY not in caplog.text
 
 
-def test_reloaded_resume_matches_in_memory_resume_time_limit_with_injected_clock(
+def test_reloaded_resume_matches_in_memory_resume_across_different_monotonic_origins(
     tmp_path: Path,
 ) -> None:
     task = load_task(FIXTURE_01)
     budget = Budget(max_steps=5, max_seconds=5.0, max_cost_usd=0.0, max_gate_rounds=3)
 
-    # Case 1: wall-clock time expires between start and resume -> both return TIME_LIMIT (0 calls).
+    # Case 1: budget expires between start and resume while reloaded process has a LOWER
+    # monotonic origin (e.g. after reboot) -> both return TIME_LIMIT with 0 resume calls.
     ws_mem = tmp_path / "ws-mem"
     ws_disk = tmp_path / "ws-disk"
     shutil.copytree(task.repo_dir, ws_mem)
     shutil.copytree(task.repo_dir, ws_disk)
 
-    now = [100.0]
+    elapsed1 = [0.0]
 
     class _StepClockClient(ScriptedClient):
+        def __init__(self, responses: Sequence[ChatResponse], clock_box: list[float], dt: float):
+            super().__init__(responses)
+            self._box = clock_box
+            self._dt = dt
+
         def complete(
             self,
             messages: Sequence[Mapping[str, object]],
             tools: Sequence[Mapping[str, object]],
         ) -> ChatResponse:
             resp = super().complete(messages, tools)
-            now[0] += 1.0
+            self._box[0] += self._dt
             return resp
 
     out_mem = tmp_path / "out-mem"
     out_disk = tmp_path / "out-disk"
+    wall_origin = 1_700_000_000.0
 
-    c_mem = _StepClockClient([ChatResponse(text="turn 1"), ChatResponse(text="must not be called")])
+    c_mem = _StepClockClient(
+        [ChatResponse(text="turn 1"), ChatResponse(text="must not be called")], elapsed1, 1.0
+    )
     b_mem = create(
-        runner_factory=_FakeToolRunner, client=c_mem, pricing=Pricing(), clock=lambda: now[0]
+        runner_factory=_FakeToolRunner,
+        client=c_mem,
+        pricing=Pricing(),
+        clock=lambda: 500.0 + elapsed1[0],
+        wall_clock=lambda: wall_origin + elapsed1[0],
     )
     t1_mem = b_mem.start(task, ws_mem, budget, out_mem)
 
-    now[0] = 100.0
-    c_disk_start = _StepClockClient([ChatResponse(text="turn 1")])
+    elapsed1[0] = 0.0
+    c_disk_start = _StepClockClient([ChatResponse(text="turn 1")], elapsed1, 1.0)
     b_disk_start = create(
         runner_factory=_FakeToolRunner,
         client=c_disk_start,
         pricing=Pricing(),
-        clock=lambda: now[0],
+        clock=lambda: 500.0 + elapsed1[0],
+        wall_clock=lambda: wall_origin + elapsed1[0],
     )
     t1_disk = b_disk_start.start(task, ws_disk, budget, out_disk)
 
-    # Advance clock past the 5.0s budget before resuming (elapsed = 6.0s).
-    now[0] = 106.0
+    # Advance wall-clock past the 5.0s budget before resuming (elapsed = 6.0s).
+    elapsed1[0] = 6.0
     t2_mem = b_mem.resume(t1_mem.session, "retry", ws_mem, budget, out_mem)
 
-    c_disk_resume = _StepClockClient([ChatResponse(text="must not be called")])
+    c_disk_resume = _StepClockClient([ChatResponse(text="must not be called")], elapsed1, 1.0)
     b_disk_reloaded = create(
         runner_factory=_FakeToolRunner,
         client=c_disk_resume,
         pricing=Pricing(),
-        clock=lambda: now[0],
+        clock=lambda: 10.0 + elapsed1[0],  # Lower monotonic origin than start process.
+        wall_clock=lambda: wall_origin + elapsed1[0],
     )
     t2_disk = b_disk_reloaded.resume(t1_disk.session, "retry", ws_disk, budget, out_disk)
 
@@ -752,23 +769,9 @@ def test_reloaded_resume_matches_in_memory_resume_time_limit_with_injected_clock
     assert len(c_mem.calls) == 1
     assert len(c_disk_resume.calls) == 0
 
-    # Case 2: partial elapsed time (3.0s elapsed -> 2.0s left); step takes 2.5s -> TIME_LIMIT.
-    now2 = [200.0]
-
-    class _SlowResumeClient(ScriptedClient):
-        def __init__(self, responses: Sequence[ChatResponse], step_s: float) -> None:
-            super().__init__(responses)
-            self._step_s = step_s
-
-        def complete(
-            self,
-            messages: Sequence[Mapping[str, object]],
-            tools: Sequence[Mapping[str, object]],
-        ) -> ChatResponse:
-            resp = super().complete(messages, tools)
-            now2[0] += self._step_s
-            return resp
-
+    # Case 2: partial elapsed time (3.0s elapsed -> 2.0s left) under a HIGHER monotonic origin;
+    # one 2.5s step exhausts remaining time -> both return TIME_LIMIT after 1 step.
+    elapsed2 = [0.0]
     ws_m2 = tmp_path / "ws-m2"
     ws_d2 = tmp_path / "ws-d2"
     shutil.copytree(task.repo_dir, ws_m2)
@@ -779,27 +782,40 @@ def test_reloaded_resume_matches_in_memory_resume_time_limit_with_injected_clock
     view_call = ChatResponse(
         tool_calls=(ToolCall(id="v1", name="view", arguments='{"path": "src/sample/clamp.py"}'),)
     )
-    cm2 = _SlowResumeClient([ChatResponse(text="r1"), view_call, ChatResponse(text="never")], 2.5)
+    cm2 = _StepClockClient(
+        [ChatResponse(text="r1"), view_call, ChatResponse(text="never")], elapsed2, 2.5
+    )
     bm2 = create(
-        runner_factory=_FakeToolRunner, client=cm2, pricing=Pricing(), clock=lambda: now2[0]
+        runner_factory=_FakeToolRunner,
+        client=cm2,
+        pricing=Pricing(),
+        clock=lambda: 200.0 + elapsed2[0],
+        wall_clock=lambda: wall_origin + elapsed2[0],
     )
     s_m2 = bm2.start(task, ws_m2, budget, out_m2).session
 
-    now2[0] = 200.0
-    cd2_start = _SlowResumeClient([ChatResponse(text="r1")], 2.5)
+    elapsed2[0] = 0.0
+    cd2_start = _StepClockClient([ChatResponse(text="r1")], elapsed2, 2.5)
     bd2_start = create(
-        runner_factory=_FakeToolRunner, client=cd2_start, pricing=Pricing(), clock=lambda: now2[0]
+        runner_factory=_FakeToolRunner,
+        client=cd2_start,
+        pricing=Pricing(),
+        clock=lambda: 200.0 + elapsed2[0],
+        wall_clock=lambda: wall_origin + elapsed2[0],
     )
     s_d2 = bd2_start.start(task, ws_d2, budget, out_d2).session
 
-    # 3.0s elapsed (2.0s left) -> one 2.5s step exhausts remaining time before step 2.
-    now2[0] = 203.0
+    elapsed2[0] = 3.0
     rm2 = bm2.resume(s_m2, "retry", ws_m2, budget, out_m2)
 
-    now2[0] = 203.0
-    cd2_res = _SlowResumeClient([view_call, ChatResponse(text="never")], 2.5)
+    elapsed2[0] = 3.0
+    cd2_res = _StepClockClient([view_call, ChatResponse(text="never")], elapsed2, 2.5)
     bd2_res = create(
-        runner_factory=_FakeToolRunner, client=cd2_res, pricing=Pricing(), clock=lambda: now2[0]
+        runner_factory=_FakeToolRunner,
+        client=cd2_res,
+        pricing=Pricing(),
+        clock=lambda: 50_000.0 + elapsed2[0],  # Much higher monotonic origin than start process.
+        wall_clock=lambda: wall_origin + elapsed2[0],
     )
     rd2 = bd2_res.resume(s_d2, "retry", ws_d2, budget, out_d2)
 
@@ -808,3 +824,52 @@ def test_reloaded_resume_matches_in_memory_resume_time_limit_with_injected_clock
     assert rm2.usage.steps == 1
     assert rd2.usage.steps == 1
     assert len(cd2_res.calls) == 1
+
+    # Case 3: budget NOT exhausted (2.0s elapsed -> 3.0s left) while reloaded process has a
+    # much HIGHER monotonic origin (+50,000s) -> both complete with DONE (not false TIME_LIMIT).
+    elapsed3 = [0.0]
+    ws_m3 = tmp_path / "ws-m3"
+    ws_d3 = tmp_path / "ws-d3"
+    shutil.copytree(task.repo_dir, ws_m3)
+    shutil.copytree(task.repo_dir, ws_d3)
+    out_m3 = tmp_path / "out-m3"
+    out_d3 = tmp_path / "out-d3"
+
+    cm3 = _StepClockClient([ChatResponse(text="r1"), ChatResponse(text="r2 done")], elapsed3, 0.5)
+    bm3 = create(
+        runner_factory=_FakeToolRunner,
+        client=cm3,
+        pricing=Pricing(),
+        clock=lambda: 100.0 + elapsed3[0],
+        wall_clock=lambda: wall_origin + elapsed3[0],
+    )
+    s_m3 = bm3.start(task, ws_m3, budget, out_m3).session
+
+    elapsed3[0] = 0.0
+    cd3_start = _StepClockClient([ChatResponse(text="r1")], elapsed3, 0.5)
+    bd3_start = create(
+        runner_factory=_FakeToolRunner,
+        client=cd3_start,
+        pricing=Pricing(),
+        clock=lambda: 100.0 + elapsed3[0],
+        wall_clock=lambda: wall_origin + elapsed3[0],
+    )
+    s_d3 = bd3_start.start(task, ws_d3, budget, out_d3).session
+
+    elapsed3[0] = 2.0
+    rm3 = bm3.resume(s_m3, "retry", ws_m3, budget, out_m3)
+
+    elapsed3[0] = 2.0
+    cd3_res = _StepClockClient([ChatResponse(text="r2 done")], elapsed3, 0.5)
+    bd3_res = create(
+        runner_factory=_FakeToolRunner,
+        client=cd3_res,
+        pricing=Pricing(),
+        clock=lambda: 50_000.0 + elapsed3[0],
+        wall_clock=lambda: wall_origin + elapsed3[0],
+    )
+    rd3 = bd3_res.resume(s_d3, "retry", ws_d3, budget, out_d3)
+
+    assert rm3.stop_reason is StopReason.DONE
+    assert rd3.stop_reason is rm3.stop_reason
+    assert len(cd3_res.calls) == 1

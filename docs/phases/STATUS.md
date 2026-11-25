@@ -30,6 +30,8 @@ the code does not say.
 - `NativeBackend` reads only `task.id`, `task.instruction`, and `task.protected`; `resume` continues the conversation from memory or reloads from `out_dir / "trajectory.jsonl"`, restoring elapsed time and enforcing cumulative session limits without double-counting under `run_trial`.
 - `trajectory.jsonl` is atomically written (`flush` + `fsync` + `os.replace`) after every header, resume, trim, step, and error event in `out_dir` (`out_dir / "backend"` under `run_trial`), and reload tolerates an unterminated trailing line.
 - `httpx` was added to `pyproject.toml` and `uv.lock`; all CI tests run offline via `ScriptedClient`, `httpx.MockTransport`, and fake `Runner`s without Docker or host `bash`.
+- Known debt (accepted): key redaction matches the exact key string only; a key containing JSON-escaped characters such as `"` or appearing in the task instruction is not redacted (real keys are alphanumeric).
+- Known debt (accepted): when the provider repeats a tool call id, trim replay identifies results by call id only.
 
 ### Phase 4
 

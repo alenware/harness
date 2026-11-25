@@ -347,6 +347,22 @@ def test_malformed_arguments_and_unknown_tool_return_error_text(tmp_path: Path) 
     assert tools.execute("nonexistent_tool", "{}").startswith("Error:")
 
 
+def test_argument_parsing_catches_huge_integer_and_deeply_nested_arrays(tmp_path: Path) -> None:
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    tools = ToolExecutor(ws)
+
+    # 5,000-digit integer exceeds Python's int-string conversion limit (ValueError).
+    huge_int_args = '{"path": "a.py", "start": ' + ("9" * 5_000) + "}"
+    res_int = tools.execute("view", huge_int_args)
+    assert res_int.startswith("Error: invalid JSON in tool arguments")
+
+    # Deeply nested arrays exceed Python's C/Python recursion limit (RecursionError).
+    deep_array_args = '{"path": "a.py", "extra": ' + ("[" * 10_000) + ("]" * 10_000) + "}"
+    res_deep = tools.execute("view", deep_array_args)
+    assert res_deep.startswith("Error: invalid JSON in tool arguments")
+
+
 def test_output_truncation_caps_at_limit_and_reports_removed_count(tmp_path: Path) -> None:
     big = "A" * 5000 + "M" * 6000 + "Z" * 5000
     capped = truncate_output(big, max_chars=MAX_TOOL_OUTPUT_CHARS)
