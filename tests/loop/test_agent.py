@@ -19,7 +19,12 @@ from harness.loop.agent import (
 from harness.loop.client import ChatResponse, ProviderError, ScriptedClient, ToolCall
 from harness.loop.prompts import INITIAL_USER_PROMPT, build_system_prompt
 from harness.loop.tools import ToolExecutor
-from harness.loop.trajectory import TRAJECTORY_FILENAME, TrajectoryWriter, load_trajectory
+from harness.loop.trajectory import (
+    TRAJECTORY_FILENAME,
+    TrajectoryWriter,
+    load_trajectory,
+    reload_session_from_trajectory,
+)
 
 
 def _make_initial_messages(instruction: str = "Fix the bug.") -> list[dict[str, Any]]:
@@ -380,3 +385,71 @@ def test_pricing_from_env_validation() -> None:
         Pricing.from_env({"HARNESS_PRICE_IN": "abc", "HARNESS_PRICE_OUT": "1.0"})
     with pytest.raises(ValueError, match="non-negative"):
         Pricing(price_in=-1.0, price_out=1.0)
+
+
+def test_context_trimming_logs_trim_record_and_reloads_placeholder(tmp_path: Path) -> None:
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    (ws / "big.txt").write_text("X" * 800 + "\n", encoding="utf-8")
+
+    client = ScriptedClient(
+        [
+            ChatResponse(
+                tool_calls=(ToolCall(id="tc_big", name="view", arguments='{"path": "big.txt"}'),),
+                input_tokens=50,
+                output_tokens=15,
+            ),
+            ChatResponse(
+                text="Done after seeing trimmed context.", input_tokens=60, output_tokens=10
+            ),
+        ]
+    )
+    traj = TrajectoryWriter(tmp_path / TRAJECTORY_FILENAME)
+    messages: list[dict[str, Any]] = [
+        {"role": "system", "content": "Short sys."},
+        {"role": "user", "content": "Short user."},
+    ]
+    budget = Budget(max_steps=5, max_seconds=60.0)
+    traj.write_header(
+        session="s-trim",
+        task_id="t1",
+        model="scripted",
+        limits=budget,
+        pricing_configured=False,
+        cost_limit_applied=False,
+        protected=(),
+        initial_messages=messages,
+    )
+
+    turn = run_agent_turn(
+        client=client,
+        tools=ToolExecutor(ws),
+        messages=messages,
+        budget=budget,
+        trajectory=traj,
+        session="s-trim",
+        turn_index=0,
+        max_context_chars=250,
+    )
+    assert turn.stop_reason is StopReason.DONE
+    entries = load_trajectory(traj.path)
+    assert [e["type"] for e in entries] == ["header", "step", "trim", "step"]
+
+    trim_entry = entries[2]
+    assert trim_entry["step"] == 2
+    assert len(trim_entry["replaced_tool_results"]) == 1
+    rec = trim_entry["replaced_tool_results"][0]
+    assert rec["tool_call_id"] == "tc_big"
+    assert rec["placeholder"].startswith(OMITTED_TOOL_PREFIX)
+
+    # Model call 2 received the exact placeholder logged in the trim record.
+    tool_msgs = [m for m in client.calls[1].messages if m["role"] == "tool"]
+    assert len(tool_msgs) == 1
+    assert tool_msgs[0]["content"] == rec["placeholder"]
+
+    # Reloading from trajectory restores the trimmed placeholder so resumed calls match.
+    reloaded = reload_session_from_trajectory(traj.path, "s-trim")
+    assert reloaded is not None
+    reloaded_tools = [m for m in reloaded.messages if m["role"] == "tool"]
+    assert len(reloaded_tools) == 1
+    assert reloaded_tools[0]["content"] == rec["placeholder"]

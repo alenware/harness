@@ -1,9 +1,11 @@
-"""Append-only JSONL trajectory writer and session reloader."""
+"""Atomic JSONL trajectory writer and session reloader."""
 
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping, Sequence
+import os
+import tempfile
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -17,6 +19,18 @@ TRAJECTORY_FILENAME = "trajectory.jsonl"
 
 def _utc_now_iso() -> str:
     return datetime.now(UTC).isoformat()
+
+
+def _wall_elapsed_since(iso_timestamp: object) -> float:
+    if not isinstance(iso_timestamp, str) or not iso_timestamp.strip():
+        return 0.0
+    try:
+        started = datetime.fromisoformat(iso_timestamp)
+    except ValueError:
+        return 0.0
+    if started.tzinfo is None:
+        started = started.replace(tzinfo=UTC)
+    return max(0.0, (datetime.now(UTC) - started).total_seconds())
 
 
 def _budget_to_dict(budget: Budget) -> dict[str, int | float]:
@@ -60,24 +74,54 @@ class ReloadedSession:
     used_cost_usd: float
     used_duration_s: float
     next_turn_index: int
+    started_mono: float | None = None
+    wall_elapsed_s: float = 0.0
 
 
 class TrajectoryWriter:
-    """Writes and flushes ``trajectory.jsonl`` line-by-line after every event."""
+    """Atomically writes and fsyncs ``trajectory.jsonl`` after every event."""
 
-    def __init__(self, path: Path) -> None:
+    def __init__(
+        self,
+        path: Path,
+        *,
+        redactor: Callable[[str], str] | None = None,
+    ) -> None:
         self._path = path
+        self._redactor = redactor
 
     @property
     def path(self) -> Path:
         return self._path
 
-    def _write_line(self, record: Mapping[str, Any], *, mode: str = "a") -> None:
+    def _write_line(self, record: Mapping[str, Any], *, replace_existing: bool = False) -> None:
         self._path.parent.mkdir(parents=True, exist_ok=True)
-        serialized = json.dumps(record, ensure_ascii=False)
-        with self._path.open(mode, encoding="utf-8", newline="\n") as fh:
-            fh.write(serialized + "\n")
-            fh.flush()
+        serialized = json.dumps(record, ensure_ascii=True)
+        if self._redactor is not None:
+            serialized = self._redactor(serialized)
+        line_bytes = (serialized + "\n").encode("utf-8")
+        existing = b"" if replace_existing or not self._path.exists() else self._path.read_bytes()
+
+        tmp_path: Path | None = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="wb",
+                dir=self._path.parent,
+                prefix=f".{self._path.name}.",
+                suffix=".tmp",
+                delete=False,
+            ) as tmp_fh:
+                tmp_path = Path(tmp_fh.name)
+                if existing:
+                    tmp_fh.write(existing)
+                tmp_fh.write(line_bytes)
+                tmp_fh.flush()
+                os.fsync(tmp_fh.fileno())
+            tmp_path.replace(self._path)
+            tmp_path = None
+        finally:
+            if tmp_path is not None:
+                tmp_path.unlink(missing_ok=True)
 
     def write_header(
         self,
@@ -90,28 +134,51 @@ class TrajectoryWriter:
         cost_limit_applied: bool,
         protected: Sequence[str],
         initial_messages: Sequence[Mapping[str, Any]],
+        started_mono: float | None = None,
     ) -> None:
-        """Create ``trajectory.jsonl`` with its first header line and flush."""
+        """Create ``trajectory.jsonl`` atomically with its first header line."""
         cost_note = (
             "pricing configured; cost limit applied when max_cost_usd > 0"
             if pricing_configured
             else "prices not configured; cost reported as 0 and cost limit not applied"
         )
+        header: dict[str, Any] = {
+            "type": "header",
+            "session": session,
+            "task_id": task_id,
+            "model": model,
+            "limits": _budget_to_dict(limits),
+            "pricing_configured": pricing_configured,
+            "cost_limit_applied": cost_limit_applied,
+            "cost_note": cost_note,
+            "protected": list(protected),
+            "initial_messages": [dict(m) for m in initial_messages],
+            "started_at": _utc_now_iso(),
+        }
+        if started_mono is not None:
+            header["started_mono"] = started_mono
+        self._write_line(header, replace_existing=True)
+
+    def write_trim(
+        self,
+        *,
+        session: str,
+        turn: int,
+        step: int,
+        max_context_chars: int,
+        replaced_tool_results: Sequence[Mapping[str, Any]],
+    ) -> None:
+        """Append a context-trim event naming which earlier tool results were replaced."""
         self._write_line(
             {
-                "type": "header",
+                "type": "trim",
                 "session": session,
-                "task_id": task_id,
-                "model": model,
-                "limits": _budget_to_dict(limits),
-                "pricing_configured": pricing_configured,
-                "cost_limit_applied": cost_limit_applied,
-                "cost_note": cost_note,
-                "protected": list(protected),
-                "initial_messages": [dict(m) for m in initial_messages],
-                "started_at": _utc_now_iso(),
-            },
-            mode="w",
+                "turn": turn,
+                "step": step,
+                "max_context_chars": max_context_chars,
+                "replaced_tool_results": [dict(item) for item in replaced_tool_results],
+                "timestamp": _utc_now_iso(),
+            }
         )
 
     def write_resume(
@@ -202,18 +269,28 @@ class TrajectoryWriter:
         )
 
 
-def load_trajectory(path: Path) -> list[dict[str, Any]]:
-    """Read and JSON-parse every line of ``trajectory.jsonl``."""
+def load_trajectory(
+    path: Path,
+    *,
+    ignore_incomplete_last_line: bool = False,
+) -> list[dict[str, Any]]:
+    """Read and JSON-parse lines of ``trajectory.jsonl``.
+
+    When ``ignore_incomplete_last_line`` is True, a trailing line lacking a
+    terminating newline is ignored so interrupted files can still be reloaded.
+    """
     entries: list[dict[str, Any]] = []
-    with path.open("r", encoding="utf-8") as fh:
-        for raw_line in fh:
-            line = raw_line.strip()
-            if not line:
-                continue
-            parsed = json.loads(line)
-            if not isinstance(parsed, dict):
-                raise ValueError(f"Trajectory line in {path} must be a JSON object")
-            entries.append(parsed)
+    raw_lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+    if ignore_incomplete_last_line and raw_lines and not raw_lines[-1].endswith(("\n", "\r")):
+        raw_lines = raw_lines[:-1]
+    for raw_line in raw_lines:
+        line = raw_line.strip()
+        if not line:
+            continue
+        parsed = json.loads(line)
+        if not isinstance(parsed, dict):
+            raise ValueError(f"Trajectory line in {path} must be a JSON object")
+        entries.append(parsed)
     return entries
 
 
@@ -222,7 +299,7 @@ def reload_session_from_trajectory(path: Path, session: str) -> ReloadedSession 
     if not path.is_file():
         return None
     try:
-        entries = load_trajectory(path)
+        entries = load_trajectory(path, ignore_incomplete_last_line=True)
     except (OSError, ValueError, json.JSONDecodeError):
         return None
     if not entries:
@@ -245,6 +322,14 @@ def reload_session_from_trajectory(path: Path, session: str) -> ReloadedSession 
     raw_protected = header.get("protected")
     protected = tuple(str(p) for p in raw_protected) if isinstance(raw_protected, list) else ()
 
+    raw_started_mono = header.get("started_mono")
+    started_mono = (
+        float(raw_started_mono)
+        if isinstance(raw_started_mono, (int, float)) and not isinstance(raw_started_mono, bool)
+        else None
+    )
+    wall_elapsed_s = _wall_elapsed_since(header.get("started_at"))
+
     used_steps = 0
     used_cost_usd = 0.0
     used_duration_s = 0.0
@@ -260,6 +345,21 @@ def reload_session_from_trajectory(path: Path, session: str) -> ReloadedSession 
             feedback = entry.get("feedback")
             if isinstance(feedback, str):
                 messages.append({"role": "user", "content": feedback})
+        elif kind == "trim":
+            replaced = entry.get("replaced_tool_results")
+            if isinstance(replaced, list):
+                placeholders = {
+                    str(item["tool_call_id"]): str(item["placeholder"])
+                    for item in replaced
+                    if isinstance(item, Mapping)
+                    and "tool_call_id" in item
+                    and "placeholder" in item
+                }
+                for msg in messages:
+                    if msg.get("role") == "tool":
+                        tc_id = str(msg.get("tool_call_id", ""))
+                        if tc_id in placeholders:
+                            msg["content"] = placeholders[tc_id]
         elif kind == "step":
             used_steps += 1
             used_cost_usd += float(entry.get("cost_usd", 0.0))
@@ -307,4 +407,6 @@ def reload_session_from_trajectory(path: Path, session: str) -> ReloadedSession 
         used_cost_usd=used_cost_usd,
         used_duration_s=used_duration_s,
         next_turn_index=max_turn_seen + 1,
+        started_mono=started_mono,
+        wall_elapsed_s=wall_elapsed_s,
     )

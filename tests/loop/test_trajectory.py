@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
+
+import pytest
 
 from harness.contracts import Budget
 from harness.loop.client import ToolCall
@@ -92,3 +95,83 @@ def test_trajectory_writes_valid_jsonl_and_reloads_session(tmp_path: Path) -> No
     # Every written line is individually valid JSON.
     for line in traj_path.read_text(encoding="utf-8").splitlines():
         assert isinstance(json.loads(line), dict)
+
+
+def test_trajectory_atomic_write_fault_and_reload_ignores_unterminated_last_line(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    traj_path = tmp_path / TRAJECTORY_FILENAME
+    writer = TrajectoryWriter(traj_path)
+    budget = Budget(max_steps=5, max_seconds=60.0)
+    writer.write_header(
+        session="sess-atomic",
+        task_id="01-sample",
+        model="demo",
+        limits=budget,
+        pricing_configured=False,
+        cost_limit_applied=False,
+        protected=(),
+        initial_messages=[{"role": "system", "content": "sys"}],
+        started_mono=100.0,
+    )
+    writer.write_step(
+        session="sess-atomic",
+        turn=0,
+        step=1,
+        response_text="ok",
+        finish_reason="stop",
+        tool_calls=(),
+        tool_results=(),
+        input_tokens=10,
+        output_tokens=5,
+        cost_usd=0.0,
+        duration_s=1.5,
+    )
+    before_bytes = traj_path.read_bytes()
+
+    # Inject a fault during fsync (mid-write) and during os.replace: file stays intact, no .tmp.
+    def _fail_fsync(_fd: int) -> None:
+        raise OSError("simulated kill during fsync")
+
+    monkeypatch.setattr(os, "fsync", _fail_fsync)
+    with pytest.raises(OSError, match="simulated kill during fsync"):
+        writer.write_step(
+            session="sess-atomic",
+            turn=0,
+            step=2,
+            response_text="partial",
+            finish_reason="stop",
+            tool_calls=(),
+            tool_results=(),
+            input_tokens=10,
+            output_tokens=5,
+            cost_usd=0.0,
+            duration_s=0.5,
+        )
+    assert traj_path.read_bytes() == before_bytes
+    assert [p.name for p in tmp_path.iterdir()] == [TRAJECTORY_FILENAME]
+    assert len(load_trajectory(traj_path)) == 2
+
+    monkeypatch.undo()
+
+    def _fail_replace(_self: Path, _dst: object) -> Path:
+        raise OSError("simulated crash before replace")
+
+    monkeypatch.setattr(Path, "replace", _fail_replace)
+    with pytest.raises(OSError, match="simulated crash before replace"):
+        writer.write_error(
+            session="sess-atomic",
+            turn=0,
+            step=2,
+            error="boom",
+            duration_s=0.1,
+        )
+    assert traj_path.read_bytes() == before_bytes
+    assert [p.name for p in tmp_path.iterdir()] == [TRAJECTORY_FILENAME]
+
+    # Reload tolerates an unterminated trailing partial line by ignoring it.
+    traj_path.write_bytes(before_bytes + b'{"type": "step", "truncated": ')
+    reloaded = reload_session_from_trajectory(traj_path, "sess-atomic")
+    assert reloaded is not None
+    assert reloaded.used_steps == 1
+    assert reloaded.started_mono == 100.0

@@ -612,3 +612,199 @@ def test_native_resume_exhausted_time_cost_and_step_limits_and_option_errors(
     t_step2 = backend_step.resume(t_step1.session, "retry", ws, b_step, out_step)
     assert t_step2.stop_reason is StopReason.STEP_LIMIT
     assert t_step2.usage.steps == 0
+
+
+def test_echoing_provider_reply_redacts_api_key_in_trajectory_and_next_request(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    task = load_task(FIXTURE_01)
+    outbound_bodies: list[str] = []
+
+    responses = [
+        {
+            "choices": [
+                {
+                    "finish_reason": "tool_calls",
+                    "message": {
+                        "role": "assistant",
+                        "content": f"Leaking key in reply: {MARKER_KEY}",
+                        "tool_calls": [
+                            {
+                                "id": "tc_echo",
+                                "type": "function",
+                                "function": {
+                                    "name": "write_file",
+                                    "arguments": json.dumps(
+                                        {
+                                            "path": "src/sample/clamp.py",
+                                            "content": f"# key={MARKER_KEY}\n" + ORACLE_CLAMP,
+                                        }
+                                    ),
+                                },
+                            }
+                        ],
+                    },
+                }
+            ],
+            "usage": {"prompt_tokens": 50, "completion_tokens": 25},
+        },
+        {
+            "choices": [
+                {
+                    "finish_reason": "stop",
+                    "message": {"role": "assistant", "content": f"Done ({MARKER_KEY})."},
+                }
+            ],
+            "usage": {"prompt_tokens": 60, "completion_tokens": 10},
+        },
+    ]
+    idx = [0]
+
+    def echo_handler(request: httpx.Request) -> httpx.Response:
+        outbound_bodies.append(request.content.decode("utf-8"))
+        body = responses[idx[0]]
+        idx[0] += 1
+        return httpx.Response(200, json=body)
+
+    client = OpenAICompatClient(
+        base_url="https://example.invalid/v1",
+        api_key=MARKER_KEY,
+        model="echo-model",
+        transport=httpx.MockTransport(echo_handler),
+    )
+    backend = create(runner_factory=_FakeToolRunner, client=client, pricing=Pricing())
+    out_dir = tmp_path / "trial-echo-key"
+
+    with caplog.at_level(logging.DEBUG):
+        record = run_trial(task, backend, LocalRunner, out_dir, model="echo-model")
+
+    assert record.outcome is Outcome.RESOLVED
+    assert len(outbound_bodies) == 2
+    # The echoed key must never appear in the subsequent request payload.
+    assert MARKER_KEY not in outbound_bodies[1]
+    assert "[REDACTED]" in outbound_bodies[1]
+
+    traj_text = (out_dir / "backend" / TRAJECTORY_FILENAME).read_text(encoding="utf-8")
+    assert MARKER_KEY not in traj_text
+    assert "[REDACTED]" in traj_text
+    assert MARKER_KEY not in (out_dir / "record.json").read_text(encoding="utf-8")
+    assert MARKER_KEY not in caplog.text
+
+
+def test_reloaded_resume_matches_in_memory_resume_time_limit_with_injected_clock(
+    tmp_path: Path,
+) -> None:
+    task = load_task(FIXTURE_01)
+    budget = Budget(max_steps=5, max_seconds=5.0, max_cost_usd=0.0, max_gate_rounds=3)
+
+    # Case 1: wall-clock time expires between start and resume -> both return TIME_LIMIT (0 calls).
+    ws_mem = tmp_path / "ws-mem"
+    ws_disk = tmp_path / "ws-disk"
+    shutil.copytree(task.repo_dir, ws_mem)
+    shutil.copytree(task.repo_dir, ws_disk)
+
+    now = [100.0]
+
+    class _StepClockClient(ScriptedClient):
+        def complete(
+            self,
+            messages: Sequence[Mapping[str, object]],
+            tools: Sequence[Mapping[str, object]],
+        ) -> ChatResponse:
+            resp = super().complete(messages, tools)
+            now[0] += 1.0
+            return resp
+
+    out_mem = tmp_path / "out-mem"
+    out_disk = tmp_path / "out-disk"
+
+    c_mem = _StepClockClient([ChatResponse(text="turn 1"), ChatResponse(text="must not be called")])
+    b_mem = create(
+        runner_factory=_FakeToolRunner, client=c_mem, pricing=Pricing(), clock=lambda: now[0]
+    )
+    t1_mem = b_mem.start(task, ws_mem, budget, out_mem)
+
+    now[0] = 100.0
+    c_disk_start = _StepClockClient([ChatResponse(text="turn 1")])
+    b_disk_start = create(
+        runner_factory=_FakeToolRunner,
+        client=c_disk_start,
+        pricing=Pricing(),
+        clock=lambda: now[0],
+    )
+    t1_disk = b_disk_start.start(task, ws_disk, budget, out_disk)
+
+    # Advance clock past the 5.0s budget before resuming (elapsed = 6.0s).
+    now[0] = 106.0
+    t2_mem = b_mem.resume(t1_mem.session, "retry", ws_mem, budget, out_mem)
+
+    c_disk_resume = _StepClockClient([ChatResponse(text="must not be called")])
+    b_disk_reloaded = create(
+        runner_factory=_FakeToolRunner,
+        client=c_disk_resume,
+        pricing=Pricing(),
+        clock=lambda: now[0],
+    )
+    t2_disk = b_disk_reloaded.resume(t1_disk.session, "retry", ws_disk, budget, out_disk)
+
+    assert t2_mem.stop_reason is StopReason.TIME_LIMIT
+    assert t2_disk.stop_reason is t2_mem.stop_reason
+    assert len(c_mem.calls) == 1
+    assert len(c_disk_resume.calls) == 0
+
+    # Case 2: partial elapsed time (3.0s elapsed -> 2.0s left); step takes 2.5s -> TIME_LIMIT.
+    now2 = [200.0]
+
+    class _SlowResumeClient(ScriptedClient):
+        def __init__(self, responses: Sequence[ChatResponse], step_s: float) -> None:
+            super().__init__(responses)
+            self._step_s = step_s
+
+        def complete(
+            self,
+            messages: Sequence[Mapping[str, object]],
+            tools: Sequence[Mapping[str, object]],
+        ) -> ChatResponse:
+            resp = super().complete(messages, tools)
+            now2[0] += self._step_s
+            return resp
+
+    ws_m2 = tmp_path / "ws-m2"
+    ws_d2 = tmp_path / "ws-d2"
+    shutil.copytree(task.repo_dir, ws_m2)
+    shutil.copytree(task.repo_dir, ws_d2)
+    out_m2 = tmp_path / "out-m2"
+    out_d2 = tmp_path / "out-d2"
+
+    view_call = ChatResponse(
+        tool_calls=(ToolCall(id="v1", name="view", arguments='{"path": "src/sample/clamp.py"}'),)
+    )
+    cm2 = _SlowResumeClient([ChatResponse(text="r1"), view_call, ChatResponse(text="never")], 2.5)
+    bm2 = create(
+        runner_factory=_FakeToolRunner, client=cm2, pricing=Pricing(), clock=lambda: now2[0]
+    )
+    s_m2 = bm2.start(task, ws_m2, budget, out_m2).session
+
+    now2[0] = 200.0
+    cd2_start = _SlowResumeClient([ChatResponse(text="r1")], 2.5)
+    bd2_start = create(
+        runner_factory=_FakeToolRunner, client=cd2_start, pricing=Pricing(), clock=lambda: now2[0]
+    )
+    s_d2 = bd2_start.start(task, ws_d2, budget, out_d2).session
+
+    # 3.0s elapsed (2.0s left) -> one 2.5s step exhausts remaining time before step 2.
+    now2[0] = 203.0
+    rm2 = bm2.resume(s_m2, "retry", ws_m2, budget, out_m2)
+
+    now2[0] = 203.0
+    cd2_res = _SlowResumeClient([view_call, ChatResponse(text="never")], 2.5)
+    bd2_res = create(
+        runner_factory=_FakeToolRunner, client=cd2_res, pricing=Pricing(), clock=lambda: now2[0]
+    )
+    rd2 = bd2_res.resume(s_d2, "retry", ws_d2, budget, out_d2)
+
+    assert rm2.stop_reason is StopReason.TIME_LIMIT
+    assert rd2.stop_reason is rm2.stop_reason
+    assert rm2.usage.steps == 1
+    assert rd2.usage.steps == 1
+    assert len(cd2_res.calls) == 1

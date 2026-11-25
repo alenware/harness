@@ -81,6 +81,8 @@ class NativeBackend:
         self._max_context_chars = max_context_chars
         self._clock = clock
         self._model = model if model is not None else str(getattr(client, "model", ""))
+        sanitize_fn = getattr(client, "sanitize_text", None)
+        self._redactor: Callable[[str], str] | None = sanitize_fn if callable(sanitize_fn) else None
         self._sessions: dict[str, _SessionState] = {}
 
     @property
@@ -108,8 +110,9 @@ class NativeBackend:
             {"role": "user", "content": INITIAL_USER_PROMPT},
         ]
 
+        started_mono = self._clock()
         out_dir.mkdir(parents=True, exist_ok=True)
-        trajectory = TrajectoryWriter(out_dir / TRAJECTORY_FILENAME)
+        trajectory = TrajectoryWriter(out_dir / TRAJECTORY_FILENAME, redactor=self._redactor)
         trajectory.write_header(
             session=session,
             task_id=task_id,
@@ -119,6 +122,7 @@ class NativeBackend:
             cost_limit_applied=self._pricing.configured and budget.max_cost_usd > 0.0,
             protected=protected,
             initial_messages=messages,
+            started_mono=started_mono,
         )
 
         state = _SessionState(
@@ -127,7 +131,7 @@ class NativeBackend:
             protected=protected,
             initial_budget=budget,
             messages=messages,
-            started_mono=self._clock(),
+            started_mono=started_mono,
             used_steps=0,
             used_cost_usd=0.0,
             turn_index=0,
@@ -151,6 +155,7 @@ class NativeBackend:
             pricing=self._pricing,
             max_context_chars=self._max_context_chars,
             clock=self._clock,
+            redactor=self._redactor,
         )
         state.used_steps += turn.usage.steps
         state.used_cost_usd += turn.usage.cost_usd
@@ -164,13 +169,18 @@ class NativeBackend:
         reloaded = reload_session_from_trajectory(out_dir / TRAJECTORY_FILENAME, session)
         if reloaded is None:
             return None
+        now = self._clock()
+        if reloaded.started_mono is not None and now >= reloaded.started_mono:
+            elapsed = max(reloaded.used_duration_s, now - reloaded.started_mono)
+        else:
+            elapsed = max(reloaded.used_duration_s, reloaded.wall_elapsed_s)
         state = _SessionState(
             session=reloaded.session,
             task_id=reloaded.task_id,
             protected=reloaded.protected,
             initial_budget=reloaded.initial_budget,
             messages=reloaded.messages,
-            started_mono=self._clock() - reloaded.used_duration_s,
+            started_mono=now - elapsed,
             used_steps=reloaded.used_steps,
             used_cost_usd=reloaded.used_cost_usd,
             turn_index=reloaded.next_turn_index,
@@ -224,14 +234,15 @@ class NativeBackend:
                 error=f"unknown native session: {session!r}",
             )
 
-        trajectory = TrajectoryWriter(out_dir / TRAJECTORY_FILENAME)
+        trajectory = TrajectoryWriter(out_dir / TRAJECTORY_FILENAME, redactor=self._redactor)
         effective_budget, cost_exhausted = self._compute_resume_budget(state, budget)
 
-        state.messages.append({"role": "user", "content": feedback})
+        safe_feedback = self._redactor(feedback) if self._redactor is not None else feedback
+        state.messages.append({"role": "user", "content": safe_feedback})
         trajectory.write_resume(
             session=session,
             turn=state.turn_index,
-            feedback=feedback,
+            feedback=safe_feedback,
             limits=effective_budget,
         )
 
@@ -277,6 +288,7 @@ class NativeBackend:
             pricing=self._pricing,
             max_context_chars=self._max_context_chars,
             clock=self._clock,
+            redactor=self._redactor,
         )
         state.used_steps += turn.usage.steps
         state.used_cost_usd += turn.usage.cost_usd

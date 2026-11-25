@@ -24,11 +24,11 @@ the code does not say.
 ### Phase 5
 
 - `harness.backends.native.create(runner_factory=None, client=None, **options)` provides `--backend native` via `load_backend`; default client is `OpenAICompatClient.from_env()` and default `bash` runner is `DockerRunner(workspace, network=False)`.
-- `OpenAICompatClient` reads only `HARNESS_BASE_URL`, `HARNESS_API_KEY`, and `HARNESS_MODEL` from env (never opens `.env`), retries 429/5xx/transport errors up to 3 attempts, raises `ProviderError` on other errors, and redacts the key from `repr` and error text.
+- `OpenAICompatClient` reads only `HARNESS_BASE_URL`, `HARNESS_API_KEY`, and `HARNESS_MODEL` from env (never opens `.env`), retries 429/5xx with backoff up to 3 attempts, raises `ProviderError` on other errors (including transport errors), and redacts the key from `repr`, error text, replies, and `trajectory.jsonl`.
 - `HARNESS_PRICE_IN` and `HARNESS_PRICE_OUT` (USD per 1M tokens) must both be set or both omitted; without prices, `cost_usd=0.0`, `Usage.known=True` (when tokens are reported), cost limit is inactive, and the `trajectory.jsonl` header records `cost_limit_applied: false`.
-- `ToolExecutor` confines paths to workspace after resolving symlinks (including intermediate prefixes), hides and blocks `.harness/`, refuses writes matching `task.protected` naming the rule, caps `view` at 400 lines, caps `bash` at 120s, and truncates outputs over 8,000 chars.
-- `NativeBackend` reads only `task.id`, `task.instruction`, and `task.protected`; `resume` continues the conversation from memory or reloads from `out_dir / "trajectory.jsonl"`, enforcing cumulative session limits without double-counting under `run_trial`.
-- `trajectory.jsonl` is written and flushed after every header, resume, step, and error event in `out_dir` (`out_dir / "backend"` under `run_trial`).
+- `ToolExecutor` confines paths to workspace after resolving symlinks (including intermediate prefixes), hides and blocks `.harness/`, refuses writes matching `task.protected` naming the rule, caps `view` at 400 lines, caps `bash` at 120s, and truncates outputs over 8,000 chars; bad model input never raises, while runner infrastructure errors propagate.
+- `NativeBackend` reads only `task.id`, `task.instruction`, and `task.protected`; `resume` continues the conversation from memory or reloads from `out_dir / "trajectory.jsonl"`, restoring elapsed time and enforcing cumulative session limits without double-counting under `run_trial`.
+- `trajectory.jsonl` is atomically written (`flush` + `fsync` + `os.replace`) after every header, resume, trim, step, and error event in `out_dir` (`out_dir / "backend"` under `run_trial`), and reload tolerates an unterminated trailing line.
 - `httpx` was added to `pyproject.toml` and `uv.lock`; all CI tests run offline via `ScriptedClient`, `httpx.MockTransport`, and fake `Runner`s without Docker or host `bash`.
 
 ### Phase 4

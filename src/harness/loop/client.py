@@ -13,7 +13,8 @@ from typing import Any, Protocol, runtime_checkable
 import httpx
 
 DEFAULT_TIMEOUT_S = 120.0
-DEFAULT_MAX_ATTEMPTS = 3
+MAX_ATTEMPTS_CAP = 3
+DEFAULT_MAX_ATTEMPTS = MAX_ATTEMPTS_CAP
 DEFAULT_BACKOFF_BASE_S = 1.0
 MAX_RETRY_AFTER_S = 30.0
 
@@ -180,8 +181,10 @@ class OpenAICompatClient:
             raise ValueError("base_url must be non-empty")
         if not model.strip():
             raise ValueError("model must be non-empty")
-        if max_attempts < 1:
-            raise ValueError(f"max_attempts must be >= 1, got {max_attempts}")
+        if max_attempts < 1 or max_attempts > MAX_ATTEMPTS_CAP:
+            raise ValueError(
+                f"max_attempts must be between 1 and {MAX_ATTEMPTS_CAP}, got {max_attempts}"
+            )
         if timeout_s <= 0:
             raise ValueError(f"timeout_s must be > 0, got {timeout_s}")
         if backoff_base_s < 0:
@@ -252,10 +255,33 @@ class OpenAICompatClient:
         # Never expose the API key in repr output.
         return f"OpenAICompatClient(base_url={self._base_url!r}, model={self._model!r})"
 
-    def _sanitize(self, text: str) -> str:
+    def sanitize_text(self, text: str) -> str:
+        """Replace any exact occurrence of the configured API key with ``[REDACTED]``."""
         if self._api_key:
             return text.replace(self._api_key, "[REDACTED]")
         return text
+
+    def _sanitize(self, text: str) -> str:
+        return self.sanitize_text(text)
+
+    def _sanitize_response(self, response: ChatResponse) -> ChatResponse:
+        if not self._api_key:
+            return response
+        return ChatResponse(
+            text=self._sanitize(response.text),
+            tool_calls=tuple(
+                ToolCall(
+                    id=self._sanitize(tc.id),
+                    name=self._sanitize(tc.name),
+                    arguments=self._sanitize(tc.arguments),
+                )
+                for tc in response.tool_calls
+            ),
+            input_tokens=response.input_tokens,
+            output_tokens=response.output_tokens,
+            finish_reason=self._sanitize(response.finish_reason),
+            usage_known=response.usage_known,
+        )
 
     def _headers(self) -> dict[str, str]:
         headers = {"Content-Type": "application/json"}
@@ -291,9 +317,6 @@ class OpenAICompatClient:
                     last_error = self._sanitize(
                         f"HTTP transport error ({type(exc).__name__}): {exc}"
                     )
-                    if attempt + 1 < self._max_attempts:
-                        self._sleep(self._backoff_base_s * (2**attempt))
-                        continue
                     raise ProviderError(last_error) from None
 
                 if response.status_code == 200:
@@ -304,9 +327,10 @@ class OpenAICompatClient:
                             self._sanitize(f"provider returned invalid JSON: {exc}")
                         ) from None
                     try:
-                        return _parse_chat_response(data)
+                        parsed = _parse_chat_response(data)
                     except ProviderError as exc:
                         raise ProviderError(self._sanitize(str(exc))) from None
+                    return self._sanitize_response(parsed)
 
                 snippet = self._sanitize(response.text.strip()[:500])
                 detail = f": {snippet}" if snippet else ""

@@ -9,6 +9,7 @@ caller can report ``StopReason.ERROR``.
 from __future__ import annotations
 
 import json
+import math
 import re
 import sys
 from collections.abc import Mapping, Sequence
@@ -16,6 +17,7 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 
 from harness.contracts import Runner
+from harness.runners.docker import SandboxError
 from harness.workspace import HARNESS_DIR_NAME
 
 MAX_VIEW_LINES = 400
@@ -133,6 +135,22 @@ class PathConfinementError(ValueError):
     """Raised internally when a requested path is outside the allowed workspace."""
 
 
+class _RunnerInfraError(Exception):
+    """Internal carrier so runner infrastructure failures propagate out of execute()."""
+
+    def __init__(self, cause: Exception) -> None:
+        super().__init__(str(cause))
+        self.cause = cause
+
+
+def _is_valid_utf8_str(text: str) -> bool:
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
 def truncate_output(text: str, max_chars: int = MAX_TOOL_OUTPUT_CHARS) -> str:
     """Cap ``text`` at ``max_chars`` characters, keeping head and tail with a cut line."""
     if max_chars <= 0:
@@ -237,6 +255,8 @@ def resolve_workspace_path(
     """
     if "\x00" in raw_path:
         raise PathConfinementError("path must not contain NUL bytes; pass a valid relative path")
+    if not _is_valid_utf8_str(raw_path):
+        raise PathConfinementError("path must be valid UTF-8 without lone surrogates")
 
     if (
         raw_path.startswith(("/", "\\"))
@@ -384,14 +404,24 @@ class ToolExecutor:
         if parse_err is not None or args is None:
             return truncate_output(parse_err or "Error: invalid arguments.", self._max_output_chars)
 
-        if name == "view":
-            result = self._run_view(args)
-        elif name == "str_replace":
-            result = self._run_str_replace(args)
-        elif name == "write_file":
-            result = self._run_write_file(args)
-        else:
-            result = self._run_bash(args)
+        try:
+            if name == "view":
+                result = self._run_view(args)
+            elif name == "str_replace":
+                result = self._run_str_replace(args)
+            elif name == "write_file":
+                result = self._run_write_file(args)
+            else:
+                result = self._run_bash(args)
+        except _RunnerInfraError as carrier:
+            raise carrier.cause from None
+        except SandboxError:
+            raise
+        except Exception as exc:
+            result = (
+                f"Error: tool {name!r} failed ({type(exc).__name__}: {exc}). "
+                "Check the tool arguments and try again."
+            )
 
         return truncate_output(result, self._max_output_chars)
 
@@ -517,6 +547,11 @@ class ToolExecutor:
             return "Error: missing or invalid required argument 'new' (must be a string)."
         if old == "":
             return "Error: argument 'old' must be non-empty. Provide the exact text to replace."
+        if not _is_valid_utf8_str(old) or not _is_valid_utf8_str(new):
+            return (
+                "Error: arguments 'old' and 'new' must be valid UTF-8 strings without "
+                "lone surrogates."
+            )
 
         try:
             resolved, lex_rel, res_rel = resolve_workspace_path(
@@ -560,7 +595,7 @@ class ToolExecutor:
         updated = content.replace(old, new, 1)
         try:
             resolved.write_text(updated, encoding="utf-8", newline="\n")
-        except OSError as exc:
+        except (OSError, UnicodeEncodeError) as exc:
             return f"Error: could not write {raw_path!r}: {exc}"
 
         return f"Replaced 1 occurrence in {res_rel}."
@@ -573,6 +608,11 @@ class ToolExecutor:
             return "Error: missing or invalid required argument 'path' (must be a string)."
         if not isinstance(content, str):
             return "Error: missing or invalid required argument 'content' (must be a string)."
+        if not _is_valid_utf8_str(content):
+            return (
+                "Error: argument 'content' is not valid UTF-8 (contains lone surrogate "
+                "code points); remove invalid characters and retry."
+            )
 
         try:
             resolved, lex_rel, res_rel = resolve_workspace_path(
@@ -594,7 +634,7 @@ class ToolExecutor:
         try:
             resolved.parent.mkdir(parents=True, exist_ok=True)
             resolved.write_text(content, encoding="utf-8", newline="\n")
-        except OSError as exc:
+        except (OSError, UnicodeEncodeError) as exc:
             return f"Error: could not write {raw_path!r}: {exc}"
 
         return f"Wrote {len(content)} characters to {res_rel}."
@@ -603,6 +643,11 @@ class ToolExecutor:
         command = args.get("command")
         if not isinstance(command, str) or not command.strip():
             return "Error: missing or invalid required argument 'command' (non-empty string)."
+        if "\x00" in command or not _is_valid_utf8_str(command):
+            return (
+                "Error: argument 'command' must be valid UTF-8 without NUL bytes or "
+                "lone surrogates."
+            )
 
         raw_timeout = args.get("timeout_s")
         timeout_s = DEFAULT_BASH_TIMEOUT_S
@@ -610,14 +655,19 @@ class ToolExecutor:
             if not _is_number(raw_timeout):
                 return "Error: argument 'timeout_s' must be a positive number."
             timeout_val = float(raw_timeout)
-            if timeout_val <= 0:
-                return f"Error: argument 'timeout_s' must be > 0, got {raw_timeout}."
+            if not math.isfinite(timeout_val) or timeout_val <= 0:
+                return (
+                    f"Error: argument 'timeout_s' must be a finite number > 0, got {raw_timeout}."
+                )
             timeout_s = min(timeout_val, MAX_BASH_TIMEOUT_S)
 
         if self._runner is None:
             return "Error: no command runner is configured for `bash`."
 
-        result = self._runner.run(["bash", "-lc", command], cwd=".", timeout_s=timeout_s)
+        try:
+            result = self._runner.run(["bash", "-lc", command], cwd=".", timeout_s=timeout_s)
+        except Exception as exc:
+            raise _RunnerInfraError(exc) from exc
         parts: list[str] = [f"exit_code: {result.exit_code}"]
         if result.timed_out:
             parts.append(f"timed_out: true (limit {timeout_s:g}s)")

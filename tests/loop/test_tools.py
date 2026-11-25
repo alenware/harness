@@ -18,6 +18,7 @@ from harness.loop.tools import (
     ToolExecutor,
     truncate_output,
 )
+from harness.runners.docker import SandboxError
 
 
 class _FakeRunner:
@@ -442,3 +443,73 @@ def test_tool_edge_cases_globs_invalid_utf8_and_arg_validation(tmp_path: Path) -
 
     # bash with no runner configured returns an error instead of raising.
     assert "no command runner" in tools.execute("bash", json.dumps({"command": "echo hi"}))
+
+
+def test_tools_bad_surrogates_nan_timeout_safety_net_and_runner_propagation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    existing = ws / "ok.py"
+    existing.write_text("x = 1\n", encoding="utf-8")
+
+    runner = _FakeRunner()
+    tools = ToolExecutor(ws, runner=runner)
+
+    # Lone surrogate in write_file returns an error text and creates nothing.
+    res_write = tools.execute(
+        "write_file", json.dumps({"path": "bad_dir/bad.py", "content": "\ud800"})
+    )
+    assert res_write.startswith("Error:")
+    assert not (ws / "bad_dir").exists()
+
+    # Lone surrogate in str_replace returns an error text and leaves the file untouched.
+    res_replace = tools.execute(
+        "str_replace", json.dumps({"path": "ok.py", "old": "x = 1", "new": "\ud800"})
+    )
+    assert res_replace.startswith("Error:")
+    assert existing.read_text(encoding="utf-8") == "x = 1\n"
+
+    # Lone surrogate in view path or bash command returns an error text.
+    assert tools.execute("view", json.dumps({"path": "\ud800"})).startswith("Error:")
+    assert tools.execute("bash", json.dumps({"command": "echo \ud800"})).startswith("Error:")
+    assert tools.execute("bash", json.dumps({"command": "echo \x00"})).startswith("Error:")
+
+    # Non-finite timeout_s (NaN, Infinity, -Infinity) is rejected before calling Runner.
+    for raw_timeout in ("NaN", "Infinity", "-Infinity"):
+        res_nan = tools.execute("bash", f'{{"command": "echo hi", "timeout_s": {raw_timeout}}}')
+        assert res_nan.startswith("Error:")
+    assert runner.calls == []
+
+    # Safety net converts unexpected tool exceptions into an error message for the model.
+    def _boom(_args: Mapping[str, object]) -> str:
+        raise ValueError("unexpected internal tool bug")
+
+    monkeypatch.setattr(tools, "_run_view", _boom)
+    res_net = tools.execute("view", json.dumps({"path": "ok.py"}))
+    assert res_net.startswith("Error:")
+    assert "unexpected internal tool bug" in res_net
+
+    # Runner infrastructure failures (SandboxError or other Runner exceptions) must still propagate.
+    class _FailingRunner:
+        def __init__(self, exc: Exception) -> None:
+            self._exc = exc
+
+        def run(
+            self,
+            argv: Sequence[str],
+            *,
+            cwd: str = ".",
+            timeout_s: float = 60.0,
+            env: Mapping[str, str] | None = None,
+        ) -> CommandResult:
+            del argv, cwd, timeout_s, env
+            raise self._exc
+
+    tools_sandbox = ToolExecutor(ws, runner=_FailingRunner(SandboxError("docker down")))
+    with pytest.raises(SandboxError, match="docker down"):
+        tools_sandbox.execute("bash", json.dumps({"command": "echo hi"}))
+
+    tools_infra = ToolExecutor(ws, runner=_FailingRunner(RuntimeError("runner crashed")))
+    with pytest.raises(RuntimeError, match="runner crashed"):
+        tools_infra.execute("bash", json.dumps({"command": "echo hi"}))

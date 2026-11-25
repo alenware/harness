@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from harness.contracts import Budget, StopReason, Turn, Usage
-from harness.loop.client import ChatClient, ProviderError
+from harness.loop.client import ChatClient, ProviderError, ToolCall
 from harness.loop.tools import TOOL_DEFINITIONS, ToolExecutor
 from harness.loop.trajectory import ToolResultRecord, TrajectoryWriter
 
@@ -93,20 +93,21 @@ def estimate_messages_chars(messages: Sequence[Mapping[str, Any]]) -> int:
     return total
 
 
-def trim_messages(
+def trim_messages_with_report(
     messages: Sequence[Mapping[str, Any]],
     max_chars: int = DEFAULT_MAX_CONTEXT_CHARS,
-) -> list[dict[str, Any]]:
-    """Return a copy of ``messages`` within ``max_chars`` by replacing oldest tool outputs.
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Return ``(trimmed_messages, replaced_records)`` after replacing oldest tool outputs.
 
     Never drops or alters system messages, the initial user instruction, or user feedback.
     """
     trimmed = [copy.deepcopy(dict(m)) for m in messages]
+    replaced: list[dict[str, Any]] = []
     if max_chars <= 0:
-        return trimmed
+        return trimmed, replaced
     current_size = estimate_messages_chars(trimmed)
     if current_size <= max_chars:
-        return trimmed
+        return trimmed, replaced
 
     for msg in trimmed:
         if current_size <= max_chars:
@@ -121,7 +122,26 @@ def trim_messages(
             continue
         current_size -= len(content) - len(placeholder)
         msg["content"] = placeholder
+        replaced.append(
+            {
+                "tool_call_id": str(msg.get("tool_call_id", "")),
+                "original_chars": len(content),
+                "placeholder": placeholder,
+            }
+        )
 
+    return trimmed, replaced
+
+
+def trim_messages(
+    messages: Sequence[Mapping[str, Any]],
+    max_chars: int = DEFAULT_MAX_CONTEXT_CHARS,
+) -> list[dict[str, Any]]:
+    """Return a copy of ``messages`` within ``max_chars`` by replacing oldest tool outputs.
+
+    Never drops or alters system messages, the initial user instruction, or user feedback.
+    """
+    trimmed, _replaced = trim_messages_with_report(messages, max_chars=max_chars)
     return trimmed
 
 
@@ -138,6 +158,7 @@ def run_agent_turn(
     pricing: Pricing = Pricing(),
     max_context_chars: int = DEFAULT_MAX_CONTEXT_CHARS,
     clock: Callable[[], float] = time.monotonic,
+    redactor: Callable[[str], str] | None = None,
 ) -> Turn:
     """Run one uninterrupted agent turn until ``DONE``, a limit is hit, or ``ProviderError``."""
     turn_start = clock()
@@ -148,6 +169,9 @@ def run_agent_turn(
     usage_known = True
 
     cost_limit_active = pricing.configured and budget.max_cost_usd > 0.0
+
+    def _redact(text: str) -> str:
+        return redactor(text) if redactor is not None else text
 
     def _current_usage() -> Usage:
         return Usage(
@@ -185,14 +209,23 @@ def run_agent_turn(
             )
 
         step_number = step_offset + turn_steps + 1
-        prompt_messages = trim_messages(messages, max_chars=max_context_chars)
+        prompt_messages, replaced = trim_messages_with_report(messages, max_chars=max_context_chars)
+        if replaced:
+            messages[:] = prompt_messages
+            trajectory.write_trim(
+                session=session,
+                turn=turn_index,
+                step=step_number,
+                max_context_chars=max_context_chars,
+                replaced_tool_results=replaced,
+            )
         step_start = clock()
 
         try:
             response = client.complete(prompt_messages, TOOL_DEFINITIONS)
         except ProviderError as exc:
             step_duration = max(0.0, clock() - step_start)
-            err_msg = str(exc)
+            err_msg = _redact(str(exc))
             # Never replace an already-known ProviderError result with a secondary IO error.
             with contextlib.suppress(OSError):
                 trajectory.write_error(
@@ -220,11 +253,22 @@ def run_agent_turn(
         turn_cost_usd += step_cost
         usage_known = usage_known and response.usage_known
 
+        response_text = _redact(response.text)
+        finish_reason = _redact(response.finish_reason)
+        safe_tool_calls = tuple(
+            ToolCall(
+                id=_redact(tc.id),
+                name=_redact(tc.name),
+                arguments=_redact(tc.arguments),
+            )
+            for tc in response.tool_calls
+        )
+
         assistant_msg: dict[str, Any] = {
             "role": "assistant",
-            "content": response.text,
+            "content": response_text,
         }
-        if response.tool_calls:
+        if safe_tool_calls:
             assistant_msg["tool_calls"] = [
                 {
                     "id": tc.id,
@@ -234,13 +278,13 @@ def run_agent_turn(
                         "arguments": tc.arguments,
                     },
                 }
-                for tc in response.tool_calls
+                for tc in safe_tool_calls
             ]
         messages.append(assistant_msg)
 
         tool_results: list[ToolResultRecord] = []
-        for tc in response.tool_calls:
-            result_text = tools.execute(tc.name, tc.arguments)
+        for tc in safe_tool_calls:
+            result_text = _redact(tools.execute(tc.name, tc.arguments))
             tool_results.append(
                 ToolResultRecord(
                     tool_call_id=tc.id,
@@ -261,9 +305,9 @@ def run_agent_turn(
             session=session,
             turn=turn_index,
             step=step_number,
-            response_text=response.text,
-            finish_reason=response.finish_reason,
-            tool_calls=response.tool_calls,
+            response_text=response_text,
+            finish_reason=finish_reason,
+            tool_calls=safe_tool_calls,
             tool_results=tool_results,
             input_tokens=step_in,
             output_tokens=step_out,
@@ -271,7 +315,7 @@ def run_agent_turn(
             duration_s=step_duration,
         )
 
-        if not response.tool_calls:
+        if not safe_tool_calls:
             return Turn(
                 session=session,
                 stop_reason=StopReason.DONE,

@@ -199,7 +199,7 @@ def test_openai_compat_client_from_env_and_error_cases() -> None:
     with pytest.raises(ProviderError, match="invalid JSON"):
         bad_json_client.complete([{"role": "user", "content": "hi"}], ())
 
-    # Transport error retries up to max_attempts and raises ProviderError with redacted key.
+    # Transport error raises ProviderError immediately without retrying, with redacted key.
     calls = 0
 
     def fail_transport(_req: httpx.Request) -> httpx.Response:
@@ -216,8 +216,47 @@ def test_openai_compat_client_from_env_and_error_cases() -> None:
     )
     with pytest.raises(ProviderError) as exc_info:
         net_client.complete([{"role": "user", "content": "hi"}], ())
-    assert calls == 3
+    assert calls == 1
     assert MARKER_KEY not in str(exc_info.value)
+
+    # Successful reply echoing the API key redacts it from text and tool calls.
+    echo_client = OpenAICompatClient(
+        base_url="https://example.invalid/v1",
+        api_key=MARKER_KEY,
+        model="m",
+        transport=httpx.MockTransport(
+            lambda _req: httpx.Response(
+                200,
+                json={
+                    "choices": [
+                        {
+                            "finish_reason": "tool_calls",
+                            "message": {
+                                "role": "assistant",
+                                "content": f"echoed key: {MARKER_KEY}",
+                                "tool_calls": [
+                                    {
+                                        "id": "call_echo",
+                                        "type": "function",
+                                        "function": {
+                                            "name": "view",
+                                            "arguments": json.dumps({"path": MARKER_KEY}),
+                                        },
+                                    }
+                                ],
+                            },
+                        }
+                    ],
+                    "usage": {"prompt_tokens": 5, "completion_tokens": 5},
+                },
+            )
+        ),
+    )
+    echoed = echo_client.complete([{"role": "user", "content": "hi"}], ())
+    assert MARKER_KEY not in echoed.text
+    assert "[REDACTED]" in echoed.text
+    assert MARKER_KEY not in echoed.tool_calls[0].arguments
+    assert "[REDACTED]" in echoed.tool_calls[0].arguments
 
 
 def test_scripted_client_records_calls_and_raises_on_exhaustion() -> None:
@@ -246,6 +285,10 @@ def test_openai_compat_client_validation_and_malformed_payloads() -> None:
     with pytest.raises(ValueError, match="max_attempts"):
         OpenAICompatClient(
             base_url="https://example.invalid/v1", api_key="k", model="m", max_attempts=0
+        )
+    with pytest.raises(ValueError, match="max_attempts"):
+        OpenAICompatClient(
+            base_url="https://example.invalid/v1", api_key="k", model="m", max_attempts=4
         )
     with pytest.raises(ValueError, match="timeout_s"):
         OpenAICompatClient(
