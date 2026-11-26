@@ -12,7 +12,7 @@ true when the PR merges.
 | 3 Property and fuzz gates | merged | Gemini 4 Neon (Antigravity) | GPT gpt-6.2-sol (Codex) | #6 | — |
 | 4 Tasks and trial loop | merged | Gemini 4 Neon (Antigravity) | GPT gpt-6.2-sol (Codex) | #7 | — |
 | 5 Native backend | merged | Gemini 4 Neon (Antigravity) | GPT gpt-6.2-sol (Codex) | #8 | pending (human): real-model run (`uv run harness run tasks/01-truncate-utf8 --backend native --runner docker`) |
-| 6 opencode backend | merged | Gemini 4 Neon (Antigravity) | | #9 | pending (human): real opencode run (`uv run harness run tasks/01-truncate-utf8 --backend opencode --runner docker`); interactive protected-file refusal check in rendered workspace |
+| 6 opencode backend | merged | Gemini 4 Neon (Antigravity) | GPT gpt-6.2-sol (Codex) | #9 | pending (human): real opencode run (`uv run harness run tasks/01-truncate-utf8 --backend opencode --runner docker`); interactive protected-file refusal check in rendered workspace |
 | 7 Eval and report | not started | | | | |
 | 8 Ten tasks, pilot, publication | not started | | | | |
 
