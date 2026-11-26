@@ -44,8 +44,8 @@ def _append_log(scenario: dict[str, Any], argv: list[str]) -> None:
         fh.write(json.dumps(entry) + "\n")
 
 
-def _next_turn_index(scenario_path: Path) -> int:
-    counter_path = scenario_path.with_suffix(scenario_path.suffix + ".count")
+def _next_counter_index(scenario_path: Path, suffix: str) -> int:
+    counter_path = scenario_path.with_suffix(scenario_path.suffix + suffix)
     idx = 0
     if counter_path.is_file():
         try:
@@ -54,6 +54,10 @@ def _next_turn_index(scenario_path: Path) -> int:
             idx = 0
     counter_path.write_text(str(idx + 1), encoding="utf-8")
     return idx
+
+
+def _next_turn_index(scenario_path: Path) -> int:
+    return _next_counter_index(scenario_path, ".count")
 
 
 def _handle_run(argv: list[str], scenario_path: Path, scenario: dict[str, Any]) -> int:
@@ -112,6 +116,15 @@ def _handle_run(argv: list[str], scenario_path: Path, scenario: dict[str, Any]) 
         time.sleep(300)
         return 0
 
+    copy_before_edit = spec.get("copy_before_edit")
+    if isinstance(copy_before_edit, dict):
+        for rel, dest in copy_before_edit.items():
+            src = Path.cwd() / str(rel)
+            dst = Path(str(dest))
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            if src.is_file():
+                dst.write_bytes(src.read_bytes())
+
     overlay_dir = spec.get("overlay_dir")
     if isinstance(overlay_dir, str) and overlay_dir:
         shutil.copytree(Path(overlay_dir), Path.cwd(), dirs_exist_ok=True)
@@ -122,6 +135,12 @@ def _handle_run(argv: list[str], scenario_path: Path, scenario: dict[str, Any]) 
             target = Path.cwd() / str(rel)
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(str(content), encoding="utf-8")
+
+    delete_files = spec.get("delete_files")
+    if isinstance(delete_files, list):
+        for rel in delete_files:
+            target = Path.cwd() / str(rel)
+            target.unlink(missing_ok=True)
 
     sleep_s = spec.get("sleep_s", 0.0)
     if isinstance(sleep_s, (int, float)) and sleep_s > 0:
@@ -148,7 +167,7 @@ def _handle_run(argv: list[str], scenario_path: Path, scenario: dict[str, Any]) 
     return int(exit_code)
 
 
-def _handle_session(argv: list[str], scenario: dict[str, Any]) -> int:
+def _handle_session(argv: list[str], scenario_path: Path, scenario: dict[str, Any]) -> int:
     if not argv or argv[0] != "export":
         sys.stderr.write(f"unsupported session subcommand: {argv!r}\n")
         return 2
@@ -159,7 +178,12 @@ def _handle_session(argv: list[str], scenario: dict[str, Any]) -> int:
     parser.add_argument("session_id")
     parser.parse_args(argv[1:])
 
-    export_spec = scenario.get("export")
+    exports = scenario.get("exports")
+    if isinstance(exports, list) and exports:
+        idx = _next_counter_index(scenario_path, ".export_count")
+        export_spec = exports[min(idx, len(exports) - 1)]
+    else:
+        export_spec = scenario.get("export")
     if not isinstance(export_spec, dict):
         return 0
 
@@ -197,7 +221,7 @@ def main(argv: list[str]) -> int:
     if subcommand == "run":
         return _handle_run(argv[1:], scenario_path, scenario)
     if subcommand == "session":
-        return _handle_session(argv[1:], scenario)
+        return _handle_session(argv[1:], scenario_path, scenario)
     sys.stderr.write(f"unknown subcommand: {subcommand}\n")
     return 2
 

@@ -31,29 +31,35 @@ the native backend.
      ```
      with `cwd=workspace`. `model` comes from `--option model=...` or
      `HARNESS_OPENCODE_MODEL`.
-   - `resume` updates `steps` in `.opencode/agents/<agent>.md` to the remaining step
-     budget and runs the same command with `--session <id>` and `Verdict.feedback()`
-     as the message.
+   - `resume` re-renders the workspace template files with the remaining step budget
+     and runs the same command with `--session <id>` and `Verdict.feedback()` as the
+     message. After every turn, the backend hashes the rendered template files and
+     records any modification or deletion in `warnings.jsonl` and `Turn.error` without
+     turning `stop_reason` into `StopReason.ERROR`.
 3. **Streaming, timeouts, and process-tree cleanup.**
    - `stdout` is streamed line-by-line into `trajectory.jsonl` inside the backend output
      directory as events arrive.
    - The process runs with a wall-clock timeout from the remaining `Budget`. On
-     timeout, the entire process tree is killed (`taskkill /T /F /PID` on Windows;
-     `SIGTERM` then `SIGKILL` on the process group on POSIX) and the turn ends with
-     `StopReason.TIME_LIMIT`.
+     timeout, the entire process tree is killed (`taskkill /T /F /PID` with `proc.kill()`
+     fallback on Windows; `SIGTERM` followed by unconditional `SIGKILL` on the process
+     group on POSIX) and the turn ends with `StopReason.TIME_LIMIT`.
 4. **Event parsing and stop reasons (`harness.opencode_events`).**
    - Normal completion -> `StopReason.DONE`.
    - Step limit (`CRITICAL - MAXIMUM STEPS REACHED` banner or step-limit finish reason)
      -> `StopReason.STEP_LIMIT`.
-   - Non-zero exit code -> `StopReason.ERROR` with the trailing `stderr` lines (and
-     any JSON `error` event message) in `Turn.error`.
+   - Non-zero exit code, or exit `0` with no turn events -> `StopReason.ERROR` with the
+     trailing `stderr` lines (and any JSON `error` event message) in `Turn.error`.
    - Unknown event types and malformed JSON lines are preserved without crashing the
-     parser. `Usage` is summed from `step_finish` events; if tokens or cost are
-     missing (or no `step_finish` was emitted), `Usage.known` is `False`.
-5. **Session export.** After a clean exit with a session id, the backend runs
-   `opencode session export --standalone <id>` and saves the JSON to
-   `session-export.json` next to `trajectory.jsonl`. Export failures are recorded as a
-   warning in `warnings.jsonl` and never turn a completed turn into an error.
+     parser. Stream-only `Usage` sets `known=False` if the last `step_start` has no
+     matching `step_finish` with tokens and cost.
+5. **Session export and usage totals.** After a clean exit with a session id, the
+   backend runs `opencode session export --standalone <id>` capped at the remaining turn
+   budget (skipping with a warning if no time remains) and saves the JSON to
+   `session-export.json` next to `trajectory.jsonl`. When the export contains
+   `info.tokens` and `info.cost`, `Usage` tokens and cost come from the export
+   (`known=True`, using per-session deltas on `resume`) while `steps` come from the
+   stream. Export failures or missing fields record a warning in `warnings.jsonl` and
+   fall back to stream sums without turning a completed turn into an error.
 
 ### Running a trial
 
@@ -118,12 +124,16 @@ workspace:
   `opencode/.opencode/plugins/protect.ts` therefore exports a plain object matching the
   v2 plugin interface (`{ id, setup }`).
 - **v2.0.5 final-step usage omission.** In `opencode v2.0.5`, the final text-only step
-  emits `step_start` and `text` without a `step_finish` event, so per-turn stream
-  `Usage` omits the final text step's tokens/cost (full session totals are saved in
-  `session-export.json`).
+  emits `step_start` and `text` without a `step_finish` event, so stream-only `Usage`
+  marks unmatched steps as `known=False`. The backend uses `session-export.json`
+  (`info.tokens` and `info.cost`) as the authoritative source of totals (`known=True`)
+  and falls back to stream sums only when export fails or lacks those fields.
 - **Protected template files.** `opencode.jsonc` and `.opencode/**` are protected from
   opencode edits by both `opencode.jsonc` deny rules and `protect.ts`, and sit outside
-  `task.source_paths` so the `types` gate does not check them.
+  `task.source_paths` so the `types` gate does not check them. Because `trial.py` passes
+  the original `Task` to `ProtectedGate`, the backend re-renders the template files
+  before every turn and verifies their hashes after every turn, recording any tampering
+  in `warnings.jsonl` and `Turn.error`.
 
 ## Versions tested
 

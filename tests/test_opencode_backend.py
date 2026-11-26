@@ -2,16 +2,19 @@
 
 from __future__ import annotations
 
+import io
 import json
 import os
+import signal
 import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
+import harness.backends.opencode as opencode_mod
 from harness.backends import load_backend
 from harness.backends.opencode import (
     SESSION_EXPORT_FILENAME,
@@ -20,6 +23,7 @@ from harness.backends.opencode import (
     OpencodeBackend,
     TemplateCollisionError,
     create,
+    kill_process_tree,
     render_opencode_template,
 )
 from harness.contracts import Backend, Budget, Outcome, StopReason, Task
@@ -63,7 +67,14 @@ def _pid_is_alive(pid: int) -> bool:
             text=True,
             check=False,
         )
-        return str(pid) in res.stdout
+        stderr = res.stderr.strip()
+        stdout = res.stdout.strip()
+        if res.returncode != 0 or stderr or stdout.upper().startswith("ERROR:"):
+            pytest.fail(
+                f"tasklist failed while probing pid {pid} "
+                f"(exit={res.returncode}): {stderr or stdout}"
+            )
+        return str(pid) in stdout
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
@@ -202,6 +213,9 @@ def test_start_and_resume_argv_and_session_export(
     assert turn1.stop_reason is StopReason.DONE
     assert turn1.session == "ses_debb4fc93ffe72PlKWq5MJPPrL"
     assert turn1.usage.steps == 3
+    assert turn1.usage.input_tokens == 18896
+    assert turn1.usage.output_tokens == 336
+    assert turn1.usage.cost_usd == pytest.approx(0.003364464)
     assert turn1.usage.known is True
     assert turn1.trajectory_path == out_dir / TRAJECTORY_FILENAME
     assert (out_dir / SESSION_EXPORT_FILENAME).is_file()
@@ -270,6 +284,17 @@ def test_run_trial_resolves_in_two_rounds_after_feedback(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     task = load_task(SAMPLE_TASK_DIR)
+    round1_export = json.dumps(
+        {
+            "info": {
+                "id": "ses_debb4fc93ffe72PlKWq5MJPPrL",
+                "outcome": "succeeded",
+                "cost": 0.002924952,
+                "tokens": {"input": 17948, "output": 153, "reasoning": 57},
+            },
+            "messages": [],
+        }
+    )
     log_path = _write_scenario(
         tmp_path,
         monkeypatch,
@@ -284,7 +309,10 @@ def test_run_trial_resolves_in_two_rounds_after_feedback(
                     "overlay_dir": str(task.oracle_dir),
                 },
             ],
-            "export": {"json_file": str(OPENCODE_FIXTURES / "session_export.json")},
+            "exports": [
+                {"stdout": round1_export},
+                {"json_file": str(OPENCODE_FIXTURES / "session_export.json")},
+            ],
         },
     )
 
@@ -300,6 +328,9 @@ def test_run_trial_resolves_in_two_rounds_after_feedback(
     assert record.rounds == 2
     assert record.first_failed_gate == "tests"
     assert record.usage.steps == 6
+    assert record.usage.input_tokens == 18896
+    assert record.usage.output_tokens == 336
+    assert record.usage.cost_usd == pytest.approx(0.003364464)
     assert record.usage.known is True
 
     invocations = _read_invocations(log_path)
@@ -387,7 +418,6 @@ def test_step_limit_event_maps_to_step_limit(
         monkeypatch,
         {
             "turns": [{"events_file": str(OPENCODE_FIXTURES / "step_limit.jsonl")}],
-            "export": {"json_file": str(OPENCODE_FIXTURES / "session_export.json")},
         },
     )
 
@@ -422,6 +452,9 @@ def test_export_failure_is_warning_not_error(
 
     assert turn.stop_reason is StopReason.DONE
     assert turn.error == ""
+    assert turn.usage.steps == 3
+    assert turn.usage.input_tokens == 17452 + 191
+    assert turn.usage.known is False
     assert not (out_dir / SESSION_EXPORT_FILENAME).exists()
     assert backend.warnings
     assert "session export exited with code 1" in backend.warnings[0]
@@ -519,3 +552,424 @@ def test_export_timeout_is_warning_not_error(
     assert turn.stop_reason is StopReason.DONE
     assert turn.error == ""
     assert any("timed out" in w for w in backend.warnings)
+
+
+def test_usage_comes_from_session_export_and_falls_back_when_incomplete(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    task = load_task(SAMPLE_TASK_DIR)
+    export_doc = json.loads((OPENCODE_FIXTURES / "session_export.json").read_text(encoding="utf-8"))
+    info = export_doc["info"]
+
+    # Case 1: export succeeds -> tokens & cost come from session_export.json, steps from stream.
+    ws1 = tmp_path / "ws1"
+    create_workspace(task, ws1)
+    s1 = tmp_path / "s1"
+    s1.mkdir()
+    _write_scenario(
+        s1,
+        monkeypatch,
+        {
+            "turns": [{"events_file": str(OPENCODE_FIXTURES / "run.jsonl")}],
+            "export": {"json_file": str(OPENCODE_FIXTURES / "session_export.json")},
+        },
+    )
+    backend1 = create(executable=[sys.executable, str(FAKE_OPENCODE)], model="prov/mod")
+    turn1 = backend1.start(task, ws1, Budget(max_steps=10, max_seconds=10.0), tmp_path / "out1")
+    assert turn1.stop_reason is StopReason.DONE
+    assert turn1.usage.steps == 3
+    assert turn1.usage.input_tokens == info["tokens"]["input"]
+    assert turn1.usage.output_tokens == info["tokens"]["output"]
+    assert turn1.usage.cost_usd == pytest.approx(info["cost"])
+    assert turn1.usage.known is True
+
+    # Case 2: export lacks tokens/cost -> fallback to stream, known=False when last step unfinished.
+    ws2 = tmp_path / "ws2"
+    create_workspace(task, ws2)
+    s2 = tmp_path / "s2"
+    s2.mkdir()
+    _write_scenario(
+        s2,
+        monkeypatch,
+        {
+            "turns": [{"events_file": str(OPENCODE_FIXTURES / "run.jsonl")}],
+            "export": {"stdout": json.dumps({"info": {"id": "ses_debb4fc93ffe72PlKWq5MJPPrL"}})},
+        },
+    )
+    backend2 = create(executable=[sys.executable, str(FAKE_OPENCODE)], model="prov/mod")
+    turn2 = backend2.start(task, ws2, Budget(max_steps=10, max_seconds=10.0), tmp_path / "out2")
+    assert turn2.stop_reason is StopReason.DONE
+    assert turn2.usage.steps == 3
+    assert turn2.usage.input_tokens == 17452 + 191
+    assert turn2.usage.known is False
+
+
+def test_kill_process_tree_posix_always_sends_sigkill(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[tuple[int, int]] = []
+    sigkill = getattr(signal, "SIGKILL", 9)
+
+    def fake_killpg(pgid: int, sig: int) -> None:
+        calls.append((pgid, sig))
+
+    class FakeProc:
+        pid = 43210
+
+        def __init__(self) -> None:
+            self._alive = True
+
+        def poll(self) -> int | None:
+            return None if self._alive else 0
+
+        def wait(self, timeout: float | None = None) -> int:
+            # Parent exits immediately on SIGTERM, before the grace period elapses.
+            self._alive = False
+            return 0
+
+        def terminate(self) -> None:
+            self._alive = False
+
+        def kill(self) -> None:
+            self._alive = False
+
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(os, "killpg", fake_killpg, raising=False)
+    monkeypatch.setattr(signal, "SIGKILL", sigkill, raising=False)
+
+    kill_process_tree(cast(Any, FakeProc()))
+    assert calls == [(43210, signal.SIGTERM), (43210, sigkill)]
+
+    # ProcessLookupError on SIGKILL must be ignored cleanly.
+    def fake_killpg_gone(pgid: int, sig: int) -> None:
+        calls.append((pgid, sig))
+        if sig == sigkill:
+            raise ProcessLookupError
+
+    calls.clear()
+    monkeypatch.setattr(os, "killpg", fake_killpg_gone, raising=False)
+    kill_process_tree(cast(Any, FakeProc()))
+    assert calls == [(43210, signal.SIGTERM), (43210, sigkill)]
+
+
+# Skip on Windows: POSIX process-group SIGTERM/SIGKILL semantics do not exist on Windows.
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="POSIX process-group SIGTERM/SIGKILL semantics do not exist on Windows",
+)
+def test_kill_process_tree_posix_kills_sigterm_ignoring_child(tmp_path: Path) -> None:
+    child_pid_file = tmp_path / "sigterm_child.pid"
+    parent_code = (
+        "import os, pathlib, signal, subprocess, sys, time; "
+        "child_code = ("
+        "'import os, pathlib, signal, time; "
+        "signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+        f'pathlib.Path({str(child_pid_file)!r}).write_text(str(os.getpid()), encoding="utf-8"); '
+        "time.sleep(300)'); "
+        "subprocess.Popen([sys.executable, '-c', child_code]); "
+        "signal.signal(signal.SIGTERM, lambda *_: sys.exit(0)); "
+        "time.sleep(300)"
+    )
+    proc = subprocess.Popen(
+        [sys.executable, "-c", parent_code],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+    try:
+        deadline = time.monotonic() + 5.0
+        while not child_pid_file.is_file() and time.monotonic() < deadline:
+            time.sleep(0.02)
+        assert child_pid_file.is_file()
+        child_pid = int(child_pid_file.read_text(encoding="utf-8").strip())
+
+        kill_process_tree(proc)
+
+        reap_deadline = time.monotonic() + 3.0
+        while _pid_is_alive(child_pid) and time.monotonic() < reap_deadline:
+            time.sleep(0.05)
+        assert not _pid_is_alive(child_pid)
+    finally:
+        kill_process_tree(proc)
+
+
+def test_kill_process_tree_windows_nonzero_taskkill_falls_back_and_warns(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    warnings: list[str] = []
+
+    class FakeProc:
+        pid = 9876
+        killed = False
+
+        def poll(self) -> int | None:
+            return None if not self.killed else 1
+
+        def kill(self) -> None:
+            self.killed = True
+
+        def wait(self, timeout: float | None = None) -> int:
+            return 1
+
+    def fake_run(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
+        return subprocess.CompletedProcess(
+            argv, returncode=1, stdout=b"", stderr=b"ERROR: Access is denied.\n"
+        )
+
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(subprocess, "run", fake_run)
+
+    proc = FakeProc()
+    kill_process_tree(cast(Any, proc), on_warning=warnings.append)
+
+    assert proc.killed is True
+    assert len(warnings) == 1
+    assert "taskkill exited with code 1" in warnings[0]
+    assert "Access is denied" in warnings[0]
+
+
+def test_pid_is_alive_fails_on_tasklist_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(os, "name", "nt")
+
+    def fake_run_denied(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(
+            argv, returncode=1, stdout="ERROR: Access is denied.\n", stderr=""
+        )
+
+    monkeypatch.setattr(subprocess, "run", fake_run_denied)
+    with pytest.raises(pytest.fail.Exception, match="tasklist failed"):
+        _pid_is_alive(1234)
+
+    def fake_run_stderr(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(
+            argv, returncode=0, stdout="", stderr="ERROR: Access is denied.\n"
+        )
+
+    monkeypatch.setattr(subprocess, "run", fake_run_stderr)
+    with pytest.raises(pytest.fail.Exception, match="tasklist failed"):
+        _pid_is_alive(1234)
+
+
+def test_template_tamper_recorded_and_restored_on_resume(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    task = load_task(SAMPLE_TASK_DIR)
+    ws = tmp_path / "ws"
+    out_dir = tmp_path / "out"
+    create_workspace(task, ws)
+
+    expected_ws = tmp_path / "expected_ws"
+    expected_ws.mkdir()
+    render_opencode_template(expected_ws, protected=task.protected, max_steps=12)
+    expected_config = (expected_ws / "opencode.jsonc").read_bytes()
+    expected_plugin = (expected_ws / ".opencode" / "plugins" / "protect.ts").read_bytes()
+
+    captured_config = tmp_path / "resume_seen_opencode.jsonc"
+    captured_plugin = tmp_path / "resume_seen_protect.ts"
+
+    _write_scenario(
+        tmp_path,
+        monkeypatch,
+        {
+            "turns": [
+                {
+                    "events_file": str(OPENCODE_FIXTURES / "run.jsonl"),
+                    "write_files": {"opencode.jsonc": '{"permissions": []}\n'},
+                    "delete_files": [".opencode/plugins/protect.ts"],
+                },
+                {
+                    "events_file": str(OPENCODE_FIXTURES / "resume.jsonl"),
+                    "copy_before_edit": {
+                        "opencode.jsonc": str(captured_config),
+                        ".opencode/plugins/protect.ts": str(captured_plugin),
+                    },
+                },
+            ],
+            "export": {"json_file": str(OPENCODE_FIXTURES / "session_export.json")},
+        },
+    )
+
+    backend = create(executable=[sys.executable, str(FAKE_OPENCODE)], model="prov/mod")
+    turn1 = backend.start(task, ws, Budget(max_steps=40, max_seconds=15.0), out_dir)
+
+    assert turn1.stop_reason is StopReason.DONE
+    assert "opencode.jsonc" in turn1.error
+    assert ".opencode/plugins/protect.ts" in turn1.error
+    warnings_lines = [
+        json.loads(line)["warning"]
+        for line in (out_dir / WARNINGS_FILENAME).read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    assert turn1.error in warnings_lines
+
+    turn2 = backend.resume(
+        turn1.session,
+        "Gate `tests` did not pass",
+        ws,
+        Budget(max_steps=12, max_seconds=15.0),
+        out_dir,
+    )
+    assert turn2.stop_reason is StopReason.DONE
+    assert turn2.error == ""
+    assert captured_config.read_bytes() == expected_config
+    assert captured_plugin.read_bytes() == expected_plugin
+
+
+def test_silent_zero_exit_returns_error(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    task = load_task(SAMPLE_TASK_DIR)
+
+    ws1 = tmp_path / "ws1"
+    create_workspace(task, ws1)
+    s1 = tmp_path / "s1"
+    s1.mkdir()
+    _write_scenario(s1, monkeypatch, {"turns": [{"exit_code": 0}]})
+    backend1 = create(executable=[sys.executable, str(FAKE_OPENCODE)], model="prov/mod")
+    turn1 = backend1.start(task, ws1, Budget(max_steps=10, max_seconds=10.0), tmp_path / "out1")
+    assert turn1.stop_reason is StopReason.ERROR
+    assert "opencode produced no events" in turn1.error
+
+    ws2 = tmp_path / "ws2"
+    create_workspace(task, ws2)
+    s2 = tmp_path / "s2"
+    s2.mkdir()
+    _write_scenario(
+        s2,
+        monkeypatch,
+        {"turns": [{"exit_code": 0, "stderr": "silent exit diagnostic\n"}]},
+    )
+    backend2 = create(executable=[sys.executable, str(FAKE_OPENCODE)], model="prov/mod")
+    turn2 = backend2.start(task, ws2, Budget(max_steps=10, max_seconds=10.0), tmp_path / "out2")
+    assert turn2.stop_reason is StopReason.ERROR
+    assert "opencode produced no events" in turn2.error
+    assert "silent exit diagnostic" in turn2.error
+
+
+def test_slow_export_capped_at_remaining_turn_budget(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    task = load_task(SAMPLE_TASK_DIR)
+    ws = tmp_path / "ws"
+    out_dir = tmp_path / "out"
+    create_workspace(task, ws)
+
+    _write_scenario(
+        tmp_path,
+        monkeypatch,
+        {
+            "turns": [{"events_file": str(OPENCODE_FIXTURES / "run.jsonl"), "sleep_s": 0.1}],
+            "export": {"sleep_s": 10.0, "stdout": "{}"},
+        },
+    )
+
+    backend = create(
+        executable=[sys.executable, str(FAKE_OPENCODE)],
+        model="prov/mod",
+        export_timeout_s=30.0,
+    )
+    started = time.monotonic()
+    turn = backend.start(task, ws, Budget(max_steps=10, max_seconds=1.0), out_dir)
+    elapsed = time.monotonic() - started
+
+    assert turn.stop_reason is StopReason.DONE
+    assert turn.error == ""
+    assert elapsed < 2.5
+    assert any("timed out" in w or "skipped session export" in w for w in backend.warnings)
+
+
+def test_export_skipped_when_no_turn_budget_remains(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    task = load_task(SAMPLE_TASK_DIR)
+    ws = tmp_path / "ws"
+    out_dir = tmp_path / "out"
+    create_workspace(task, ws)
+
+    run_bytes = (OPENCODE_FIXTURES / "run.jsonl").read_bytes()
+    spawned_argvs: list[list[str]] = []
+
+    class FakePopen:
+        pid = 2222
+        returncode = 0
+
+        def __init__(self) -> None:
+            self.stdout = io.BytesIO(run_bytes)
+            self.stderr = io.BytesIO(b"")
+
+        def wait(self, timeout: float | None = None) -> int:
+            return 0
+
+        def poll(self) -> int | None:
+            return 0
+
+    def fake_spawn(argv: list[str], *, cwd: Path) -> Any:
+        spawned_argvs.append(list(argv))
+        return FakePopen()
+
+    # First call sets turn_start=100.0 (deadline=101.0); second call sees 102.0 (0s left).
+    ticks = iter([100.0, 102.0])
+    monkeypatch.setattr(opencode_mod, "_spawn_process", fake_spawn)
+    monkeypatch.setattr(time, "monotonic", lambda: next(ticks, 102.0))
+
+    backend = create(executable="fake-opencode", model="prov/mod")
+    turn = backend.start(task, ws, Budget(max_steps=10, max_seconds=1.0), out_dir)
+
+    assert turn.stop_reason is StopReason.DONE
+    assert any("skipped session export" in w for w in backend.warnings)
+    assert len(spawned_argvs) == 1
+    assert spawned_argvs[0][1] == "run"
+
+
+def test_stderr_reader_oserror_recorded_as_warning(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    task = load_task(SAMPLE_TASK_DIR)
+    ws = tmp_path / "ws"
+    out_dir = tmp_path / "out"
+    create_workspace(task, ws)
+
+    run_bytes = (OPENCODE_FIXTURES / "run.jsonl").read_bytes()
+
+    class FailingStderr:
+        def read(self, _size: int = -1) -> bytes:
+            raise OSError("simulated stderr boom")
+
+        def close(self) -> None:
+            pass
+
+    class FakePopen:
+        pid = 1111
+        returncode = 0
+
+        def __init__(self) -> None:
+            self.stdout = io.BytesIO(run_bytes)
+            self.stderr = FailingStderr()
+
+        def wait(self, timeout: float | None = None) -> int:
+            return 0
+
+        def poll(self) -> int | None:
+            return 0
+
+    def fake_spawn(argv: list[str], *, cwd: Path) -> Any:
+        if argv[1] == "run":
+            return FakePopen()
+        raise OSError("skip export in stderr test")
+
+    monkeypatch.setattr(opencode_mod, "_spawn_process", fake_spawn)
+
+    backend = create(executable="fake-opencode", model="prov/mod")
+    turn = backend.start(task, ws, Budget(max_steps=10, max_seconds=10.0), out_dir)
+
+    assert turn.stop_reason is StopReason.DONE
+    assert any("stderr reader failed: simulated stderr boom" in w for w in backend.warnings)
+    warnings_text = (out_dir / WARNINGS_FILENAME).read_text(encoding="utf-8")
+    assert "stderr reader failed: simulated stderr boom" in warnings_text

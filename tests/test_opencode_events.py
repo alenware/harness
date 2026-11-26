@@ -41,7 +41,7 @@ def test_parse_recorded_run_stream() -> None:
     assert parsed.usage.input_tokens == 17452 + 191
     assert parsed.usage.output_tokens == 79 + 60
     assert parsed.usage.cost_usd == pytest.approx(0.002696568 + 0.000120642)
-    assert parsed.usage.known is True
+    assert parsed.usage.known is False
 
     assert parsed.tokens.reasoning == 51 + 5
     assert parsed.tokens.cache_read == 256 + 17664
@@ -75,7 +75,7 @@ def test_parse_recorded_resume_stream() -> None:
     assert parsed.usage.input_tokens == 340 + 247
     assert parsed.usage.output_tokens == 103 + 60
     assert parsed.usage.cost_usd == pytest.approx(0.000191592 + 0.00012741)
-    assert parsed.usage.known is True
+    assert parsed.usage.known is False
 
 
 def test_parse_recorded_bad_model_stream() -> None:
@@ -108,7 +108,7 @@ def test_parse_recorded_denied_permission_stream() -> None:
     assert parsed.ended_normally is True
     assert parsed.step_limit_reached is False
     assert parsed.errors == ()
-    assert parsed.usage.known is True
+    assert parsed.usage.known is False
 
     denied = [ev for ev in parsed.events if isinstance(ev, ToolUseEvent) and ev.status == "error"]
     assert len(denied) == 1
@@ -131,7 +131,7 @@ def test_unknown_type_and_invalid_json_do_not_crash() -> None:
     assert parsed.unknown_events == 1
     assert parsed.session_id == "ses_abc"
     assert parsed.ended_normally is True
-    assert parsed.usage.known is True
+    assert parsed.usage.known is False
 
     invalid = [ev for ev in parsed.events if isinstance(ev, InvalidJsonEvent)]
     assert len(invalid) == 2
@@ -201,11 +201,66 @@ def test_parse_recorded_session_export() -> None:
     assert summary.outcome == "succeeded"
     assert summary.cost_usd == pytest.approx(0.003364464)
     assert summary.tokens is not None
+    assert summary.has_input_output_tokens is True
     assert summary.tokens.input == 18896
     assert summary.tokens.output == 336
     assert summary.tokens.reasoning == 102
     assert summary.tokens.cache_read == 89088
     assert summary.message_count == 10
+
+
+def test_parse_session_export_missing_output_marks_incomplete() -> None:
+    summary_only_input = parse_session_export(
+        json.dumps({"info": {"id": "ses_partial", "cost": 0.01, "tokens": {"input": 50}}})
+    )
+    assert summary_only_input.tokens is None
+    assert summary_only_input.has_input_output_tokens is False
+
+    summary_with_reasoning = parse_session_export(
+        json.dumps(
+            {
+                "info": {
+                    "id": "ses_partial",
+                    "cost": 0.01,
+                    "tokens": {"input": 50, "reasoning": 5},
+                }
+            }
+        )
+    )
+    assert summary_with_reasoning.tokens is not None
+    assert summary_with_reasoning.has_input_output_tokens is False
+
+
+def test_unmatched_final_step_start_marks_usage_unknown() -> None:
+    lines = [
+        json.dumps({"type": "step_start", "sessionID": "ses_3", "part": {"type": "step-start"}}),
+        json.dumps(
+            {
+                "type": "step_finish",
+                "sessionID": "ses_3",
+                "part": {
+                    "type": "step-finish",
+                    "reason": "tool-calls",
+                    "cost": 0.01,
+                    "tokens": {"input": 100, "output": 20},
+                },
+            }
+        ),
+        json.dumps({"type": "step_start", "sessionID": "ses_3", "part": {"type": "step-start"}}),
+        json.dumps(
+            {
+                "type": "text",
+                "sessionID": "ses_3",
+                "part": {"type": "text", "text": "Done."},
+            }
+        ),
+    ]
+    parsed = parse_event_stream(lines)
+    assert parsed.ended_normally is True
+    assert parsed.usage.steps == 2
+    assert parsed.usage.input_tokens == 100
+    assert parsed.usage.output_tokens == 20
+    assert parsed.usage.known is False
 
 
 def test_parse_session_export_rejects_non_object() -> None:

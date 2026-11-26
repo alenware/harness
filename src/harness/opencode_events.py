@@ -168,6 +168,7 @@ class SessionExportSummary:
     tokens: TokenUsage | None
     message_count: int
     raw: dict[str, Any] = field(repr=False)
+    has_input_output_tokens: bool = False
 
 
 def _extract_session_id(data: Mapping[str, Any], part: Mapping[str, Any]) -> str | None:
@@ -305,6 +306,7 @@ def parse_event_stream(lines: Iterable[str]) -> ParsedStream:
 
     step_starts = 0
     step_finishes = 0
+    unmatched_step_start = False
     total_input = 0
     total_output = 0
     total_reasoning = 0
@@ -338,6 +340,7 @@ def parse_event_stream(lines: Iterable[str]) -> ParsedStream:
 
         if isinstance(event, StepStartEvent):
             step_starts += 1
+            unmatched_step_start = True
             saw_any_step_or_text = True
             completed_latest_step = False
         elif isinstance(event, ToolUseEvent):
@@ -345,6 +348,7 @@ def parse_event_stream(lines: Iterable[str]) -> ParsedStream:
             completed_latest_step = False
         elif isinstance(event, StepFinishEvent):
             step_finishes += 1
+            unmatched_step_start = False
             saw_any_step_or_text = True
             if event.reason in _STEP_LIMIT_REASONS:
                 step_limit_reached = True
@@ -388,7 +392,12 @@ def parse_event_stream(lines: Iterable[str]) -> ParsedStream:
             unknown_events += 1
 
     steps = step_starts if step_starts > 0 else step_finishes
-    usage_known = step_finishes > 0 and all_finishes_have_usage
+    usage_known = (
+        step_finishes > 0
+        and all_finishes_have_usage
+        and not unmatched_step_start
+        and step_finishes >= step_starts
+    )
     usage = Usage(
         steps=steps,
         input_tokens=total_input,
@@ -429,7 +438,7 @@ def parse_session_export(raw_json: str) -> SessionExportSummary:
     info = _as_dict(data.get("info"))
     messages = data.get("messages")
     message_count = len(messages) if isinstance(messages, list) else 0
-    tokens, _ = _parse_tokens(info.get("tokens"))
+    tokens, has_io = _parse_tokens(info.get("tokens"))
     return SessionExportSummary(
         session_id=_as_str(info.get("id")),
         outcome=_as_str(info.get("outcome")),
@@ -437,4 +446,5 @@ def parse_session_export(raw_json: str) -> SessionExportSummary:
         tokens=tokens,
         message_count=message_count,
         raw=data,
+        has_input_output_tokens=has_io,
     )

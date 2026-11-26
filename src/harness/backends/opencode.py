@@ -3,21 +3,33 @@
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import logging
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
 import tempfile
 import threading
-from collections.abc import Sequence
+import time
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
 from harness.contracts import Budget, StopReason, Task, Turn, Usage
-from harness.opencode_events import ParsedStream, parse_event_stream
+from harness.opencode_events import (
+    ParsedStream,
+    SessionExportSummary,
+    StepFinishEvent,
+    StepStartEvent,
+    TextEvent,
+    ToolUseEvent,
+    parse_event_stream,
+    parse_session_export,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -128,23 +140,68 @@ def _check_template_collisions(workspace: Path) -> None:
         )
 
 
+def _prepare_write_target(workspace: Path, path: Path) -> None:
+    """Ensure parent directories inside ``workspace`` exist and ``path`` is writable."""
+    rel_parts = path.relative_to(workspace).parts
+    current = workspace
+    for part in rel_parts[:-1]:
+        current = current / part
+        if current.is_symlink() or (current.exists() and not current.is_dir()):
+            current.unlink()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.is_symlink():
+        path.unlink()
+    elif path.is_dir():
+        shutil.rmtree(path)
+
+
+def _hash_template_files(workspace: Path, written: Sequence[Path]) -> dict[str, str]:
+    hashes: dict[str, str] = {}
+    for file_path in written:
+        rel = file_path.relative_to(workspace).as_posix()
+        hashes[rel] = hashlib.sha256(file_path.read_bytes()).hexdigest()
+    return hashes
+
+
+def _find_tampered_template_files(
+    workspace: Path,
+    expected_hashes: Mapping[str, str],
+) -> list[str]:
+    tampered: list[str] = []
+    for rel, expected in sorted(expected_hashes.items()):
+        target = workspace / rel
+        if target.is_symlink() or not target.is_file():
+            tampered.append(rel)
+            continue
+        try:
+            actual = hashlib.sha256(target.read_bytes()).hexdigest()
+        except OSError:
+            tampered.append(rel)
+            continue
+        if actual != expected:
+            tampered.append(rel)
+    return tampered
+
+
 def render_opencode_template(
     workspace: Path,
     *,
     protected: Sequence[str] = (),
     max_steps: int = 40,
     template_dir: Path | None = None,
+    allow_existing: bool = False,
 ) -> list[Path]:
     """Render the ``opencode/`` template files into ``workspace``.
 
-    Raises :class:`TemplateCollisionError` if ``workspace`` already contains
-    ``AGENTS.md``, ``opencode.jsonc``, or ``.opencode``.
+    Raises :class:`TemplateCollisionError` if ``allow_existing`` is ``False`` and
+    ``workspace`` already contains ``AGENTS.md``, ``opencode.jsonc``, or ``.opencode``.
     """
     src_dir = (template_dir if template_dir is not None else default_template_dir()).resolve()
     if not src_dir.is_dir():
         raise FileNotFoundError(f"opencode template directory does not exist: {src_dir}")
 
-    _check_template_collisions(workspace)
+    if not allow_existing:
+        _check_template_collisions(workspace)
 
     template_config_path = src_dir / "opencode.template.jsonc"
     if not template_config_path.is_file():
@@ -180,7 +237,9 @@ def render_opencode_template(
 
     written: list[Path] = []
     dest_config = workspace / "opencode.jsonc"
-    dest_config.write_text(json.dumps(raw_config, indent=2) + "\n", encoding="utf-8")
+    if allow_existing:
+        _prepare_write_target(workspace, dest_config)
+    dest_config.write_bytes((json.dumps(raw_config, indent=2) + "\n").encode("utf-8"))
     written.append(dest_config)
 
     effective_steps = max(1, int(max_steps))
@@ -199,8 +258,11 @@ def render_opencode_template(
         .replace("{{PROTECTED_RULES}}", protected_block)
     )
     builder_dest = workspace / ".opencode" / "agents" / "builder.md"
-    builder_dest.parent.mkdir(parents=True, exist_ok=True)
-    builder_dest.write_text(builder_text, encoding="utf-8")
+    if allow_existing:
+        _prepare_write_target(workspace, builder_dest)
+    else:
+        builder_dest.parent.mkdir(parents=True, exist_ok=True)
+    builder_dest.write_bytes(builder_text.encode("utf-8"))
     written.append(builder_dest)
 
     plugin_src = src_dir / ".opencode" / "plugins" / "protect.ts"
@@ -210,8 +272,11 @@ def render_opencode_template(
             "__PROTECTED_EDIT_GLOBS__", json.dumps(plugin_globs)
         )
         plugin_dest = workspace / ".opencode" / "plugins" / "protect.ts"
-        plugin_dest.parent.mkdir(parents=True, exist_ok=True)
-        plugin_dest.write_text(plugin_text, encoding="utf-8")
+        if allow_existing:
+            _prepare_write_target(workspace, plugin_dest)
+        else:
+            plugin_dest.parent.mkdir(parents=True, exist_ok=True)
+        plugin_dest.write_bytes(plugin_text.encode("utf-8"))
         written.append(plugin_dest)
 
     return written
@@ -230,33 +295,61 @@ def _update_agent_steps(workspace: Path, agent: str, max_steps: int) -> None:
         logger.warning("Failed to update steps in %s", agent_path, exc_info=True)
 
 
-def kill_process_tree(proc: subprocess.Popen[bytes]) -> None:
+def kill_process_tree(
+    proc: subprocess.Popen[bytes],
+    *,
+    on_warning: Callable[[str], None] | None = None,
+) -> None:
     """Terminate ``proc`` and all descendant processes on Windows and POSIX."""
     if proc.poll() is not None:
         return
+
+    def _warn(message: str) -> None:
+        if on_warning is not None:
+            on_warning(message)
+        else:
+            logger.warning("%s", message)
+
     if sys.platform == "win32":
         try:
-            subprocess.run(
+            res = subprocess.run(
                 ["taskkill", "/T", "/F", "/PID", str(proc.pid)],
                 capture_output=True,
                 check=False,
                 timeout=10.0,
             )
-        except (OSError, subprocess.SubprocessError):
+        except (OSError, subprocess.SubprocessError) as exc:
+            _warn(f"taskkill failed for pid {proc.pid}: {exc}; falling back to proc.kill()")
             with contextlib.suppress(OSError):
                 proc.kill()
+        else:
+            if res.returncode != 0:
+                output = (res.stderr or res.stdout or b"").decode("utf-8", errors="replace")
+                detail = _tail_stderr(output)
+                suffix = f": {detail}" if detail else ""
+                _warn(
+                    f"taskkill exited with code {res.returncode} for pid {proc.pid}{suffix}; "
+                    "falling back to proc.kill()"
+                )
+                with contextlib.suppress(OSError):
+                    proc.kill()
     else:
+        pgid = proc.pid
         try:
-            os.killpg(proc.pid, signal.SIGTERM)
-        except (ProcessLookupError, PermissionError, OSError):
+            os.killpg(pgid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+        except (PermissionError, OSError):
             with contextlib.suppress(OSError):
                 proc.terminate()
-        try:
+        with contextlib.suppress(subprocess.TimeoutExpired):
             proc.wait(timeout=0.5)
-        except subprocess.TimeoutExpired:
-            try:
-                os.killpg(proc.pid, signal.SIGKILL)
-            except (ProcessLookupError, PermissionError, OSError):
+        try:
+            os.killpg(pgid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        except (PermissionError, OSError):
+            if proc.poll() is None:
                 with contextlib.suppress(OSError):
                     proc.kill()
     with contextlib.suppress(subprocess.TimeoutExpired):
@@ -375,6 +468,9 @@ class OpencodeBackend:
         self._template_dir = template_dir
         self._export_timeout_s = _parse_positive_float(export_timeout_s, name="export_timeout_s")
         self._warnings: list[str] = []
+        self._workspace_protected: dict[Path, tuple[str, ...]] = {}
+        self._session_protected: dict[str, tuple[str, ...]] = {}
+        self._session_reported_usage: dict[str, tuple[int, int, float]] = {}
 
     @property
     def executable(self) -> tuple[str, ...]:
@@ -421,20 +517,27 @@ class OpencodeBackend:
         argv.append(message)
         return argv
 
-    def _export_session(self, session_id: str, *, workspace: Path, out_dir: Path) -> None:
+    def _export_session(
+        self,
+        session_id: str,
+        *,
+        workspace: Path,
+        out_dir: Path,
+        timeout_s: float,
+    ) -> SessionExportSummary | None:
         argv = [*self._executable, "session", "export", "--standalone", session_id]
         try:
             proc = _spawn_process(argv, cwd=workspace)
         except OSError as exc:
             self._record_warning(out_dir, f"session export failed to start: {exc}")
-            return
+            return None
 
         stdout_bytes = b""
         stderr_bytes = b""
         try:
-            stdout_bytes, stderr_bytes = proc.communicate(timeout=self._export_timeout_s)
+            stdout_bytes, stderr_bytes = proc.communicate(timeout=timeout_s)
         except subprocess.TimeoutExpired:
-            kill_process_tree(proc)
+            kill_process_tree(proc, on_warning=lambda msg: self._record_warning(out_dir, msg))
             with contextlib.suppress(OSError):
                 if proc.stdout is not None:
                     proc.stdout.close()
@@ -442,13 +545,13 @@ class OpencodeBackend:
                     proc.stderr.close()
             self._record_warning(
                 out_dir,
-                f"session export timed out after {self._export_timeout_s:g}s for {session_id}",
+                f"session export timed out after {timeout_s:.2f}s for {session_id}",
             )
-            return
+            return None
         except OSError as exc:
-            kill_process_tree(proc)
+            kill_process_tree(proc, on_warning=lambda msg: self._record_warning(out_dir, msg))
             self._record_warning(out_dir, f"session export IO error: {exc}")
-            return
+            return None
 
         if proc.returncode != 0:
             err_detail = _tail_stderr(stderr_bytes.decode("utf-8", errors="replace"))
@@ -457,22 +560,77 @@ class OpencodeBackend:
                 out_dir,
                 f"session export exited with code {proc.returncode}{suffix}",
             )
-            return
+            return None
 
         text = stdout_bytes.decode("utf-8", errors="replace").strip()
         if not text:
             self._record_warning(out_dir, "session export returned empty output")
-            return
+            return None
         try:
-            json.loads(text)
-        except json.JSONDecodeError as exc:
+            summary = parse_session_export(text)
+        except (json.JSONDecodeError, ValueError) as exc:
             self._record_warning(out_dir, f"session export returned invalid JSON: {exc}")
-            return
+            return None
 
         try:
             _atomic_write_text(out_dir / SESSION_EXPORT_FILENAME, text + "\n")
         except OSError as exc:
             self._record_warning(out_dir, f"failed to write session export: {exc}")
+        return summary
+
+    def _resolve_turn_usage(
+        self,
+        parsed: ParsedStream,
+        export_summary: SessionExportSummary | None,
+        *,
+        session_id: str,
+        is_resume: bool,
+    ) -> Usage:
+        if (
+            export_summary is not None
+            and export_summary.tokens is not None
+            and export_summary.has_input_output_tokens
+            and export_summary.cost_usd is not None
+        ):
+            exp_in = export_summary.tokens.input
+            exp_out = export_summary.tokens.output
+            exp_cost = export_summary.cost_usd
+            if is_resume and session_id in self._session_reported_usage:
+                prev_in, prev_out, prev_cost = self._session_reported_usage[session_id]
+                if exp_in >= prev_in and exp_out >= prev_out and exp_cost >= prev_cost - 1e-12:
+                    turn_in = exp_in - prev_in
+                    turn_out = exp_out - prev_out
+                    turn_cost = max(0.0, exp_cost - prev_cost)
+                else:
+                    turn_in, turn_out, turn_cost = exp_in, exp_out, exp_cost
+            else:
+                turn_in, turn_out, turn_cost = exp_in, exp_out, exp_cost
+
+            if session_id:
+                self._session_reported_usage[session_id] = (exp_in, exp_out, exp_cost)
+            return Usage(
+                steps=parsed.usage.steps,
+                input_tokens=turn_in,
+                output_tokens=turn_out,
+                cost_usd=turn_cost,
+                known=True,
+            )
+
+        if session_id:
+            if is_resume and session_id in self._session_reported_usage:
+                prev_in, prev_out, prev_cost = self._session_reported_usage[session_id]
+                self._session_reported_usage[session_id] = (
+                    prev_in + parsed.usage.input_tokens,
+                    prev_out + parsed.usage.output_tokens,
+                    prev_cost + parsed.usage.cost_usd,
+                )
+            else:
+                self._session_reported_usage[session_id] = (
+                    parsed.usage.input_tokens,
+                    parsed.usage.output_tokens,
+                    parsed.usage.cost_usd,
+                )
+        return parsed.usage
 
     def _run_turn(
         self,
@@ -483,7 +641,10 @@ class OpencodeBackend:
         out_dir: Path,
         append_trajectory: bool,
         fallback_session: str = "",
+        expected_template_hashes: Mapping[str, str] | None = None,
     ) -> Turn:
+        turn_start = time.monotonic()
+        deadline = turn_start + budget.max_seconds
         out_dir.mkdir(parents=True, exist_ok=True)
         trajectory_path = out_dir / TRAJECTORY_FILENAME
 
@@ -554,8 +715,8 @@ class OpencodeBackend:
                     stderr_chunks.extend(chunk)
                     if len(stderr_chunks) > _MAX_STDERR_BYTES:
                         del stderr_chunks[: len(stderr_chunks) - _MAX_STDERR_BYTES]
-            except OSError:
-                pass
+            except OSError as exc:
+                io_warnings.append(f"stderr reader failed: {exc}")
             finally:
                 with contextlib.suppress(OSError):
                     stream.close()
@@ -570,9 +731,9 @@ class OpencodeBackend:
             proc.wait(timeout=budget.max_seconds)
         except subprocess.TimeoutExpired:
             timed_out = True
-            kill_process_tree(proc)
+            kill_process_tree(proc, on_warning=lambda msg: self._record_warning(out_dir, msg))
         except BaseException:
-            kill_process_tree(proc)
+            kill_process_tree(proc, on_warning=lambda msg: self._record_warning(out_dir, msg))
             raise
 
         stdout_thread.join(timeout=5.0)
@@ -585,6 +746,10 @@ class OpencodeBackend:
         resolved_session = parsed.session_id or fallback_session
         stderr_text = stderr_chunks.decode("utf-8", errors="replace")
         exit_code = proc.returncode if proc.returncode is not None else -1
+        has_turn_events = any(
+            isinstance(ev, (StepStartEvent, ToolUseEvent, StepFinishEvent, TextEvent))
+            for ev in parsed.events
+        )
 
         if timed_out:
             stop_reason = StopReason.TIME_LIMIT
@@ -598,18 +763,58 @@ class OpencodeBackend:
         elif parsed.errors and not parsed.ended_normally:
             stop_reason = StopReason.ERROR
             error = "; ".join(parsed.errors)
+        elif not has_turn_events:
+            stop_reason = StopReason.ERROR
+            tail = _tail_stderr(stderr_text)
+            error = (
+                f"opencode produced no events\n{tail}" if tail else "opencode produced no events"
+            )
         else:
             stop_reason = StopReason.DONE
             error = ""
 
-        # Export session after the turn without ever overriding a known Turn result.
-        if not timed_out and exit_code == 0 and resolved_session:
-            self._export_session(resolved_session, workspace=workspace, out_dir=out_dir)
+        if expected_template_hashes:
+            tampered = _find_tampered_template_files(workspace, expected_template_hashes)
+            if tampered:
+                tamper_msg = "template file(s) modified or deleted during turn: " + ", ".join(
+                    tampered
+                )
+                self._record_warning(out_dir, tamper_msg)
+                error = f"{error}\n{tamper_msg}" if error else tamper_msg
+
+        # Export session within the remaining turn budget without changing stop_reason.
+        export_summary: SessionExportSummary | None = None
+        if (
+            not timed_out
+            and exit_code == 0
+            and stop_reason is not StopReason.ERROR
+            and resolved_session
+        ):
+            remaining_s = deadline - time.monotonic()
+            if remaining_s <= 0.0:
+                self._record_warning(
+                    out_dir,
+                    f"skipped session export for {resolved_session}: no turn budget time remaining",
+                )
+            else:
+                export_summary = self._export_session(
+                    resolved_session,
+                    workspace=workspace,
+                    out_dir=out_dir,
+                    timeout_s=min(self._export_timeout_s, remaining_s),
+                )
+
+        usage = self._resolve_turn_usage(
+            parsed,
+            export_summary,
+            session_id=resolved_session,
+            is_resume=append_trajectory,
+        )
 
         return Turn(
             session=resolved_session,
             stop_reason=stop_reason,
-            usage=parsed.usage,
+            usage=usage,
             trajectory_path=trajectory_path,
             error=error,
         )
@@ -619,13 +824,15 @@ class OpencodeBackend:
         # Read only task.instruction and task.protected; never touch task.root or hidden_dir.
         instruction = task.instruction
         protected = tuple(task.protected)
+        self._workspace_protected[workspace.resolve()] = protected
 
         try:
-            render_opencode_template(
+            written = render_opencode_template(
                 workspace,
                 protected=protected,
                 max_steps=budget.max_steps,
                 template_dir=self._template_dir,
+                allow_existing=False,
             )
         except (TemplateCollisionError, FileNotFoundError, ValueError, OSError) as exc:
             return Turn(
@@ -635,14 +842,19 @@ class OpencodeBackend:
                 error=str(exc),
             )
 
+        expected_hashes = _hash_template_files(workspace, written)
         argv = self._build_run_argv(instruction)
-        return self._run_turn(
+        turn = self._run_turn(
             argv=argv,
             workspace=workspace,
             budget=budget,
             out_dir=out_dir,
             append_trajectory=False,
+            expected_template_hashes=expected_hashes,
         )
+        if turn.session:
+            self._session_protected[turn.session] = protected
+        return turn
 
     def resume(
         self,
@@ -661,7 +873,28 @@ class OpencodeBackend:
                 error="missing opencode session id for resume",
             )
 
-        _update_agent_steps(workspace, self._agent, budget.max_steps)
+        protected = self._session_protected.get(
+            session, self._workspace_protected.get(workspace.resolve(), ())
+        )
+        try:
+            written = render_opencode_template(
+                workspace,
+                protected=protected,
+                max_steps=budget.max_steps,
+                template_dir=self._template_dir,
+                allow_existing=True,
+            )
+        except (FileNotFoundError, ValueError, OSError) as exc:
+            return Turn(
+                session=session,
+                stop_reason=StopReason.ERROR,
+                usage=Usage(known=False),
+                error=str(exc),
+            )
+
+        if self._agent != DEFAULT_AGENT:
+            _update_agent_steps(workspace, self._agent, budget.max_steps)
+        expected_hashes = _hash_template_files(workspace, written)
         argv = self._build_run_argv(feedback, session=session)
         return self._run_turn(
             argv=argv,
@@ -670,6 +903,7 @@ class OpencodeBackend:
             out_dir=out_dir,
             append_trajectory=True,
             fallback_session=session,
+            expected_template_hashes=expected_hashes,
         )
 
 
