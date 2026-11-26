@@ -985,3 +985,336 @@ def test_stderr_reader_oserror_recorded_as_warning(
     assert any("stderr reader failed: simulated stderr boom" in w for w in backend.warnings)
     warnings_text = (out_dir / WARNINGS_FILENAME).read_text(encoding="utf-8")
     assert "stderr reader failed: simulated stderr boom" in warnings_text
+
+
+def test_kill_process_tree_posix_exited_leader_still_sends_sigkill(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[tuple[int, int]] = []
+    sleeps: list[float] = []
+    sigkill = getattr(signal, "SIGKILL", 9)
+
+    def fake_killpg(pgid: int, sig: int) -> None:
+        calls.append((pgid, sig))
+
+    class FakeExitedProc:
+        pid = 54321
+
+        def poll(self) -> int | None:
+            return 0
+
+        def wait(self, timeout: float | None = None) -> int:
+            return 0
+
+        def terminate(self) -> None:
+            raise AssertionError("terminate() should not be called on exited leader")
+
+        def kill(self) -> None:
+            raise AssertionError("kill() should not be called on exited leader")
+
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(os, "killpg", fake_killpg, raising=False)
+    monkeypatch.setattr(signal, "SIGKILL", sigkill, raising=False)
+    monkeypatch.setattr(time, "sleep", sleeps.append)
+
+    kill_process_tree(cast(Any, FakeExitedProc()))
+    assert calls == [(54321, signal.SIGTERM), (54321, sigkill)]
+    assert sleeps == [0.5]
+
+    # On Windows, taskkill /T cannot walk descendants of an exited parent PID, so it returns early.
+    monkeypatch.setattr(sys, "platform", "win32")
+
+    def fail_run(*_args: Any, **_kwargs: Any) -> Any:
+        raise AssertionError("taskkill must not be called when leader already exited on Windows")
+
+    monkeypatch.setattr(subprocess, "run", fail_run)
+    kill_process_tree(cast(Any, FakeExitedProc()))
+
+
+def test_extra_file_under_dot_opencode_detected_and_removed_on_resume(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    task = load_task(SAMPLE_TASK_DIR)
+    ws = tmp_path / "ws"
+    out_dir = tmp_path / "out"
+    create_workspace(task, ws)
+
+    captured_extra = tmp_path / "resume_seen_extra.md"
+    captured_outside = tmp_path / "resume_seen_keep.txt"
+
+    _write_scenario(
+        tmp_path,
+        monkeypatch,
+        {
+            "turns": [
+                {
+                    "events_file": str(OPENCODE_FIXTURES / "run.jsonl"),
+                    "write_files": {
+                        ".opencode/agents/extra.md": "# injected agent\n",
+                        "keep_me.txt": "outside template\n",
+                    },
+                },
+                {
+                    "events_file": str(OPENCODE_FIXTURES / "resume.jsonl"),
+                    "copy_before_edit": {
+                        ".opencode/agents/extra.md": str(captured_extra),
+                        "keep_me.txt": str(captured_outside),
+                    },
+                },
+            ],
+            "export": {"json_file": str(OPENCODE_FIXTURES / "session_export.json")},
+        },
+    )
+
+    backend = create(executable=[sys.executable, str(FAKE_OPENCODE)], model="prov/mod")
+    turn1 = backend.start(task, ws, Budget(max_steps=40, max_seconds=15.0), out_dir)
+    assert turn1.stop_reason is StopReason.DONE
+    assert turn1.error == ""
+
+    warning_entries = [
+        json.loads(line)
+        for line in (out_dir / WARNINGS_FILENAME).read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    tamper_entries = [e for e in warning_entries if e.get("type") == "template_tampered"]
+    assert len(tamper_entries) == 1
+    assert ".opencode/agents/extra.md" in tamper_entries[0]["files"]
+
+    turn2 = backend.resume(
+        turn1.session,
+        "Gate `tests` did not pass",
+        ws,
+        Budget(max_steps=12, max_seconds=15.0),
+        out_dir,
+    )
+    assert turn2.stop_reason is StopReason.DONE
+    assert not captured_extra.exists()
+    assert not (ws / ".opencode" / "agents" / "extra.md").exists()
+    assert captured_outside.read_text(encoding="utf-8") == "outside template\n"
+    assert (ws / "keep_me.txt").read_text(encoding="utf-8") == "outside template\n"
+
+
+def test_step_start_only_zero_exit_returns_error(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    task = load_task(SAMPLE_TASK_DIR)
+    step_start_line = json.dumps(
+        {
+            "type": "step_start",
+            "timestamp": 1795636792657,
+            "sessionID": "ses_incomplete",
+            "part": {"type": "step-start"},
+        }
+    )
+
+    ws1 = tmp_path / "ws1"
+    create_workspace(task, ws1)
+    s1 = tmp_path / "s1"
+    s1.mkdir()
+    _write_scenario(
+        s1,
+        monkeypatch,
+        {"turns": [{"stdout_lines": [step_start_line], "exit_code": 0}]},
+    )
+    backend1 = create(executable=[sys.executable, str(FAKE_OPENCODE)], model="prov/mod")
+    turn1 = backend1.start(task, ws1, Budget(max_steps=10, max_seconds=10.0), tmp_path / "out1")
+    assert turn1.stop_reason is StopReason.ERROR
+    assert "opencode turn did not finish" in turn1.error
+
+    ws2 = tmp_path / "ws2"
+    create_workspace(task, ws2)
+    s2 = tmp_path / "s2"
+    s2.mkdir()
+    _write_scenario(
+        s2,
+        monkeypatch,
+        {
+            "turns": [
+                {
+                    "stdout_lines": [step_start_line],
+                    "stderr": "stream interrupted cleanly\n",
+                    "exit_code": 0,
+                }
+            ]
+        },
+    )
+    backend2 = create(executable=[sys.executable, str(FAKE_OPENCODE)], model="prov/mod")
+    turn2 = backend2.start(task, ws2, Budget(max_steps=10, max_seconds=10.0), tmp_path / "out2")
+    assert turn2.stop_reason is StopReason.ERROR
+    assert "opencode turn did not finish" in turn2.error
+    assert "stream interrupted cleanly" in turn2.error
+
+
+def test_export_invalid_or_missing_cost_falls_back_to_stream_and_warns(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    task = load_task(SAMPLE_TASK_DIR)
+    huge_int = "9" * 400
+    export_payloads = [
+        (
+            "inf_cost",
+            '{"info": {"id": "ses_debb4fc93ffe72PlKWq5MJPPrL", "cost": 1e400, '
+            '"tokens": {"input": 100, "output": 20}}}',
+        ),
+        (
+            "overflow_int",
+            f'{{"info": {{"id": "ses_debb4fc93ffe72PlKWq5MJPPrL", "cost": {huge_int}, '
+            '"tokens": {"input": 100, "output": 20}}}',
+        ),
+        (
+            "missing_cost",
+            '{"info": {"id": "ses_debb4fc93ffe72PlKWq5MJPPrL", '
+            '"tokens": {"input": 100, "output": 20}}}',
+        ),
+    ]
+
+    for label, export_raw in export_payloads:
+        ws = tmp_path / f"ws-{label}"
+        out_dir = tmp_path / f"out-{label}"
+        s_dir = tmp_path / f"s-{label}"
+        s_dir.mkdir()
+        create_workspace(task, ws)
+        _write_scenario(
+            s_dir,
+            monkeypatch,
+            {
+                "turns": [{"events_file": str(OPENCODE_FIXTURES / "run.jsonl")}],
+                "export": {"stdout": export_raw},
+            },
+        )
+        backend = create(executable=[sys.executable, str(FAKE_OPENCODE)], model="prov/mod")
+        turn = backend.start(task, ws, Budget(max_steps=10, max_seconds=10.0), out_dir)
+
+        assert turn.stop_reason is StopReason.DONE
+        assert turn.error == ""
+        assert turn.usage.steps == 3
+        assert turn.usage.input_tokens == 17452 + 191
+        assert turn.usage.output_tokens == 79 + 60
+        assert turn.usage.known is False
+        assert backend.warnings
+        warnings_file = out_dir / WARNINGS_FILENAME
+        assert warnings_file.is_file()
+        assert "cost" in warnings_file.read_text(encoding="utf-8")
+
+
+def test_decreasing_session_export_totals_warn_and_keep_higher_recorded_totals(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    task = load_task(SAMPLE_TASK_DIR)
+    ws = tmp_path / "ws"
+    out_dir = tmp_path / "out"
+    create_workspace(task, ws)
+
+    def _completed_stream(session_id: str, inp: int, out: int, cost: float) -> list[str]:
+        return [
+            json.dumps(
+                {
+                    "type": "step_start",
+                    "timestamp": 1795636792657,
+                    "sessionID": session_id,
+                    "part": {"type": "step-start"},
+                }
+            ),
+            json.dumps(
+                {
+                    "type": "step_finish",
+                    "timestamp": 1795636792700,
+                    "sessionID": session_id,
+                    "part": {
+                        "type": "step-finish",
+                        "reason": "stop",
+                        "cost": cost,
+                        "tokens": {"input": inp, "output": out},
+                    },
+                }
+            ),
+        ]
+
+    export1 = json.dumps(
+        {
+            "info": {
+                "id": "ses_mono",
+                "cost": 0.10,
+                "tokens": {"input": 100, "output": 20},
+            }
+        }
+    )
+    export2 = json.dumps(
+        {
+            "info": {
+                "id": "ses_mono",
+                "cost": 0.12,
+                "tokens": {"input": 99, "output": 25},
+            }
+        }
+    )
+    export3 = json.dumps(
+        {
+            "info": {
+                "id": "ses_mono",
+                "cost": 0.15,
+                "tokens": {"input": 130, "output": 30},
+            }
+        }
+    )
+
+    _write_scenario(
+        tmp_path,
+        monkeypatch,
+        {
+            "turns": [
+                {"stdout_lines": _completed_stream("ses_mono", 100, 20, 0.10)},
+                {"stdout_lines": _completed_stream("ses_mono", 10, 5, 0.01)},
+                {"stdout_lines": _completed_stream("ses_mono", 20, 5, 0.04)},
+            ],
+            "exports": [
+                {"stdout": export1},
+                {"stdout": export2},
+                {"stdout": export3},
+            ],
+        },
+    )
+
+    backend = create(executable=[sys.executable, str(FAKE_OPENCODE)], model="prov/mod")
+    turn1 = backend.start(task, ws, Budget(max_steps=10, max_seconds=15.0), out_dir)
+    assert turn1.stop_reason is StopReason.DONE
+    assert turn1.usage.input_tokens == 100
+    assert turn1.usage.output_tokens == 20
+    assert turn1.usage.cost_usd == pytest.approx(0.10)
+    assert turn1.usage.known is True
+
+    turn2 = backend.resume(
+        "ses_mono", "retry 1", ws, Budget(max_steps=10, max_seconds=15.0), out_dir
+    )
+    assert turn2.stop_reason is StopReason.DONE
+    assert turn2.usage.known is False
+    assert turn2.usage.input_tokens == 10
+    assert turn2.usage.output_tokens == 5
+    assert turn2.usage.cost_usd == pytest.approx(0.01)
+
+    cumulative_12 = turn1.usage + turn2.usage
+    assert cumulative_12.known is False
+    assert cumulative_12.input_tokens == 110
+    assert cumulative_12.output_tokens == 25
+    assert cumulative_12.cost_usd == pytest.approx(0.11)
+    assert cumulative_12.input_tokens != 199
+    assert cumulative_12.output_tokens != 45
+    assert cumulative_12.cost_usd != pytest.approx(0.22)
+
+    assert any("decreased" in w for w in backend.warnings)
+    warnings_text = (out_dir / WARNINGS_FILENAME).read_text(encoding="utf-8")
+    assert "decreased" in warnings_text
+
+    # Turn 3 verifies that the higher recorded totals (100, 20, 0.10) were kept, not (99, 25, 0.12).
+    turn3 = backend.resume(
+        "ses_mono", "retry 2", ws, Budget(max_steps=10, max_seconds=15.0), out_dir
+    )
+    assert turn3.stop_reason is StopReason.DONE
+    assert turn3.usage.known is True
+    assert turn3.usage.input_tokens == 30
+    assert turn3.usage.output_tokens == 10
+    assert turn3.usage.cost_usd == pytest.approx(0.05)

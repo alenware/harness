@@ -140,19 +140,65 @@ def _check_template_collisions(workspace: Path) -> None:
         )
 
 
+def _remove_path_no_follow(path: Path) -> None:
+    """Remove ``path`` without traversing symlinks or Windows directory junctions."""
+    if path.is_symlink():
+        path.unlink()
+    elif path.is_junction():
+        path.rmdir()
+    elif path.is_dir():
+        shutil.rmtree(path)
+    elif path.exists():
+        path.unlink()
+
+
 def _prepare_write_target(workspace: Path, path: Path) -> None:
     """Ensure parent directories inside ``workspace`` exist and ``path`` is writable."""
     rel_parts = path.relative_to(workspace).parts
     current = workspace
     for part in rel_parts[:-1]:
         current = current / part
-        if current.is_symlink() or (current.exists() and not current.is_dir()):
-            current.unlink()
+        if (
+            current.is_symlink()
+            or current.is_junction()
+            or (current.exists() and not current.is_dir())
+        ):
+            _remove_path_no_follow(current)
     path.parent.mkdir(parents=True, exist_ok=True)
-    if path.is_symlink():
-        path.unlink()
-    elif path.is_dir():
-        shutil.rmtree(path)
+    if path.is_symlink() or path.is_junction() or path.is_dir():
+        _remove_path_no_follow(path)
+
+
+def _has_symlink_component(workspace: Path, target: Path) -> bool:
+    current = workspace
+    for part in target.relative_to(workspace).parts:
+        current = current / part
+        if current.is_symlink() or current.is_junction():
+            return True
+    return False
+
+
+def _list_template_files(workspace: Path) -> list[str]:
+    """List files under ``.opencode/`` and ``opencode.jsonc`` without following symlinks."""
+    found: list[str] = []
+    config_path = workspace / "opencode.jsonc"
+    if config_path.is_symlink() or config_path.is_junction() or config_path.exists():
+        found.append("opencode.jsonc")
+    dot_opencode = workspace / ".opencode"
+    if dot_opencode.is_symlink() or dot_opencode.is_junction() or dot_opencode.is_file():
+        found.append(".opencode")
+    elif dot_opencode.is_dir():
+        for dirpath, dirnames, filenames in os.walk(dot_opencode, followlinks=False):
+            base = Path(dirpath)
+            for dname in list(dirnames):
+                dpath = base / dname
+                if dpath.is_symlink() or dpath.is_junction():
+                    found.append(dpath.relative_to(workspace).as_posix())
+                    dirnames.remove(dname)
+            for fname in filenames:
+                fpath = base / fname
+                found.append(fpath.relative_to(workspace).as_posix())
+    return sorted(found)
 
 
 def _hash_template_files(workspace: Path, written: Sequence[Path]) -> dict[str, str]:
@@ -167,20 +213,23 @@ def _find_tampered_template_files(
     workspace: Path,
     expected_hashes: Mapping[str, str],
 ) -> list[str]:
-    tampered: list[str] = []
-    for rel, expected in sorted(expected_hashes.items()):
+    tampered: set[str] = set()
+    for rel, expected in expected_hashes.items():
         target = workspace / rel
-        if target.is_symlink() or not target.is_file():
-            tampered.append(rel)
+        if _has_symlink_component(workspace, target) or not target.is_file():
+            tampered.add(rel)
             continue
         try:
             actual = hashlib.sha256(target.read_bytes()).hexdigest()
         except OSError:
-            tampered.append(rel)
+            tampered.add(rel)
             continue
         if actual != expected:
-            tampered.append(rel)
-    return tampered
+            tampered.add(rel)
+    for rel in _list_template_files(workspace):
+        if rel not in expected_hashes:
+            tampered.add(rel)
+    return sorted(tampered)
 
 
 def render_opencode_template(
@@ -235,13 +284,6 @@ def render_opencode_template(
             if isinstance(gates_server, dict):
                 gates_server["disabled"] = True
 
-    written: list[Path] = []
-    dest_config = workspace / "opencode.jsonc"
-    if allow_existing:
-        _prepare_write_target(workspace, dest_config)
-    dest_config.write_bytes((json.dumps(raw_config, indent=2) + "\n").encode("utf-8"))
-    written.append(dest_config)
-
     effective_steps = max(1, int(max_steps))
     protected_block = (
         "\n".join(f"- `{rule}`" for rule in normalized_protected)
@@ -257,6 +299,26 @@ def render_opencode_template(
         .replace("{{STEPS}}", str(effective_steps))
         .replace("{{PROTECTED_RULES}}", protected_block)
     )
+
+    plugin_src = src_dir / ".opencode" / "plugins" / "protect.ts"
+    plugin_text: str | None = None
+    if plugin_src.is_file():
+        plugin_globs = _dedupe_globs([*_TEMPLATE_PROTECTED_GLOBS, *normalized_protected])
+        plugin_text = plugin_src.read_text(encoding="utf-8").replace(
+            "__PROTECTED_EDIT_GLOBS__", json.dumps(plugin_globs)
+        )
+
+    if allow_existing:
+        # Remove any extra files/dirs added under .opencode/ without touching anything outside it.
+        _remove_path_no_follow(workspace / ".opencode")
+
+    written: list[Path] = []
+    dest_config = workspace / "opencode.jsonc"
+    if allow_existing:
+        _prepare_write_target(workspace, dest_config)
+    dest_config.write_bytes((json.dumps(raw_config, indent=2) + "\n").encode("utf-8"))
+    written.append(dest_config)
+
     builder_dest = workspace / ".opencode" / "agents" / "builder.md"
     if allow_existing:
         _prepare_write_target(workspace, builder_dest)
@@ -265,12 +327,7 @@ def render_opencode_template(
     builder_dest.write_bytes(builder_text.encode("utf-8"))
     written.append(builder_dest)
 
-    plugin_src = src_dir / ".opencode" / "plugins" / "protect.ts"
-    if plugin_src.is_file():
-        plugin_globs = _dedupe_globs([*_TEMPLATE_PROTECTED_GLOBS, *normalized_protected])
-        plugin_text = plugin_src.read_text(encoding="utf-8").replace(
-            "__PROTECTED_EDIT_GLOBS__", json.dumps(plugin_globs)
-        )
+    if plugin_text is not None:
         plugin_dest = workspace / ".opencode" / "plugins" / "protect.ts"
         if allow_existing:
             _prepare_write_target(workspace, plugin_dest)
@@ -301,8 +358,6 @@ def kill_process_tree(
     on_warning: Callable[[str], None] | None = None,
 ) -> None:
     """Terminate ``proc`` and all descendant processes on Windows and POSIX."""
-    if proc.poll() is not None:
-        return
 
     def _warn(message: str) -> None:
         if on_warning is not None:
@@ -311,6 +366,9 @@ def kill_process_tree(
             logger.warning("%s", message)
 
     if sys.platform == "win32":
+        if proc.poll() is not None:
+            # `taskkill /T /PID` cannot walk descendants once the parent PID has exited.
+            return
         try:
             res = subprocess.run(
                 ["taskkill", "/T", "/F", "/PID", str(proc.pid)],
@@ -335,15 +393,21 @@ def kill_process_tree(
                     proc.kill()
     else:
         pgid = proc.pid
+        sent_sigterm = False
         try:
             os.killpg(pgid, signal.SIGTERM)
+            sent_sigterm = True
         except ProcessLookupError:
             pass
         except (PermissionError, OSError):
-            with contextlib.suppress(OSError):
-                proc.terminate()
-        with contextlib.suppress(subprocess.TimeoutExpired):
-            proc.wait(timeout=0.5)
+            if proc.poll() is None:
+                with contextlib.suppress(OSError):
+                    proc.terminate()
+        if proc.poll() is None:
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                proc.wait(timeout=0.5)
+        elif sent_sigterm:
+            time.sleep(0.5)
         try:
             os.killpg(pgid, signal.SIGKILL)
         except ProcessLookupError:
@@ -580,7 +644,7 @@ class OpencodeBackend:
             return None
         try:
             summary = parse_session_export(text)
-        except (json.JSONDecodeError, ValueError) as exc:
+        except (json.JSONDecodeError, ValueError, OverflowError) as exc:
             self._record_warning(out_dir, f"session export returned invalid JSON: {exc}")
             return None
 
@@ -597,6 +661,7 @@ class OpencodeBackend:
         *,
         session_id: str,
         is_resume: bool,
+        out_dir: Path,
     ) -> Usage:
         if (
             export_summary is not None
@@ -614,7 +679,20 @@ class OpencodeBackend:
                     turn_out = exp_out - prev_out
                     turn_cost = max(0.0, exp_cost - prev_cost)
                 else:
-                    turn_in, turn_out, turn_cost = exp_in, exp_out, exp_cost
+                    self._record_warning(
+                        out_dir,
+                        f"session export totals for {session_id} decreased "
+                        f"(prev=({prev_in}, {prev_out}, {prev_cost:.6f}), "
+                        f"new=({exp_in}, {exp_out}, {exp_cost:.6f})); "
+                        "falling back to stream usage",
+                    )
+                    return Usage(
+                        steps=parsed.usage.steps,
+                        input_tokens=parsed.usage.input_tokens,
+                        output_tokens=parsed.usage.output_tokens,
+                        cost_usd=parsed.usage.cost_usd,
+                        known=False,
+                    )
             else:
                 turn_in, turn_out, turn_cost = exp_in, exp_out, exp_cost
 
@@ -626,6 +704,18 @@ class OpencodeBackend:
                 output_tokens=turn_out,
                 cost_usd=turn_cost,
                 known=True,
+            )
+
+        if export_summary is not None:
+            missing: list[str] = []
+            if export_summary.tokens is None or not export_summary.has_input_output_tokens:
+                missing.append("tokens")
+            if export_summary.cost_usd is None:
+                missing.append("cost")
+            self._record_warning(
+                out_dir,
+                f"session export missing valid {' and '.join(missing)}; "
+                "falling back to stream usage",
             )
 
         if session_id:
@@ -781,6 +871,12 @@ class OpencodeBackend:
             error = (
                 f"opencode produced no events\n{tail}" if tail else "opencode produced no events"
             )
+        elif not parsed.ended_normally:
+            stop_reason = StopReason.ERROR
+            tail = _tail_stderr(stderr_text)
+            error = (
+                f"opencode turn did not finish\n{tail}" if tail else "opencode turn did not finish"
+            )
         else:
             stop_reason = StopReason.DONE
             error = ""
@@ -788,8 +884,9 @@ class OpencodeBackend:
         if expected_template_hashes:
             tampered = _find_tampered_template_files(workspace, expected_template_hashes)
             if tampered:
-                tamper_msg = "template file(s) modified or deleted during turn: " + ", ".join(
-                    tampered
+                tamper_msg = (
+                    "template file(s) modified, deleted, or added during turn: "
+                    + ", ".join(tampered)
                 )
                 self._record_warning(
                     out_dir,
@@ -825,6 +922,7 @@ class OpencodeBackend:
             export_summary,
             session_id=resolved_session,
             is_resume=append_trajectory,
+            out_dir=out_dir,
         )
 
         return Turn(

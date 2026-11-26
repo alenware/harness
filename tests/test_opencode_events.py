@@ -266,3 +266,45 @@ def test_unmatched_final_step_start_marks_usage_unknown() -> None:
 def test_parse_session_export_rejects_non_object() -> None:
     with pytest.raises(ValueError, match="expected JSON object"):
         parse_session_export("[]")
+
+
+def test_parse_session_export_rejects_non_finite_negative_and_overflow_numbers() -> None:
+    huge_int = "9" * 400
+    cases = [
+        '{"info": {"id": "ses_inf", "cost": 1e400, "tokens": {"input": 100, "output": 20}}}',
+        (
+            f'{{"info": {{"id": "ses_big", "cost": {huge_int}, '
+            '"tokens": {"input": 100, "output": 20}}}'
+        ),
+        '{"info": {"id": "ses_neg", "cost": -0.05, "tokens": {"input": 100, "output": 20}}}',
+        '{"info": {"id": "ses_nan", "cost": NaN, "tokens": {"input": 100, "output": 20}}}',
+    ]
+    for raw in cases:
+        summary = parse_session_export(raw)
+        assert summary.cost_usd is None
+        assert summary.has_input_output_tokens is True
+
+    bad_tokens_raw = (
+        f'{{"info": {{"id": "ses_tok", "cost": 0.05, '
+        f'"tokens": {{"input": {huge_int}, "output": -1}}}}}}'
+    )
+    bad_tokens = parse_session_export(bad_tokens_raw)
+    assert bad_tokens.cost_usd == pytest.approx(0.05)
+    assert bad_tokens.tokens is None
+    assert bad_tokens.has_input_output_tokens is False
+
+
+def test_parse_event_stream_rejects_non_finite_and_overflow_step_finish_cost() -> None:
+    huge_int = "9" * 400
+    lines = [
+        json.dumps({"type": "step_start", "sessionID": "ses_num", "part": {"type": "step-start"}}),
+        (
+            '{"type": "step_finish", "sessionID": "ses_num", '
+            f'"part": {{"type": "step-finish", "reason": "stop", "cost": {huge_int}, '
+            '"tokens": {"input": 10, "output": 5}}}'
+        ),
+    ]
+    parsed = parse_event_stream(lines)
+    assert parsed.ended_normally is True
+    assert parsed.usage.known is False
+    assert parsed.usage.cost_usd == 0.0

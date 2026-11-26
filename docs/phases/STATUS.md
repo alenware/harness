@@ -30,6 +30,7 @@ the code does not say.
 - **Confinement limit (spike item 9):** `external_directory` deny blocks opencode's file tools outside the workspace, but **no v2 permission rule stops `shell` from reading host files such as `tasks/<id>/hidden/`**. **opencode results must not be compared with native results until host/shell workspace confinement is solved.**
 - `harness.mcp_server` exposes stdio MCP tool `run_gates` (interactive only, disabled in trials) via `mcp==2.3.0`; runs `protected` (when `HARNESS_TASK` is set), `types`, and visible `tests/`, and never reads `hidden/`.
 - All CI tests run offline via `sys.executable tests/fixtures/opencode/fake_opencode.py` and in-process `mcp.Client(server)` without opencode, Docker, or bash; `mcp` was added to `pyproject.toml` and `uv.lock`.
+- Docker-marked tests from phases 2 and 3 can fail under heavy concurrent load on Windows and pass when rerun alone (seen twice during phase 6 review); they depend on timing.
 
 ### Phase 5
 

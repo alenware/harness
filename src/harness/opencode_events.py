@@ -9,6 +9,7 @@ preserved without crashing, and missing token/cost fields produce
 from __future__ import annotations
 
 import json
+import math
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
@@ -26,13 +27,26 @@ def _as_str(value: Any) -> str | None:
 def _as_int(value: Any) -> int | None:
     if isinstance(value, bool) or not isinstance(value, int):
         return None
+    if value < 0:
+        return None
+    try:
+        if not math.isfinite(value):
+            return None
+    except (OverflowError, ValueError):
+        return None
     return value
 
 
 def _as_float(value: Any) -> float | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    return float(value)
+    try:
+        parsed = float(value)
+    except (OverflowError, ValueError):
+        return None
+    if not math.isfinite(parsed) or parsed < 0.0:
+        return None
+    return parsed
 
 
 def _as_dict(value: Any) -> dict[str, Any]:
@@ -216,7 +230,7 @@ def parse_event_line(line: str) -> OpencodeEvent | None:
 
     try:
         parsed = json.loads(stripped)
-    except json.JSONDecodeError as exc:
+    except (json.JSONDecodeError, ValueError) as exc:
         return InvalidJsonEvent(line=stripped, error=str(exc))
 
     if not isinstance(parsed, dict):
