@@ -660,19 +660,27 @@ def test_kill_process_tree_posix_always_sends_sigkill(
 )
 def test_kill_process_tree_posix_kills_sigterm_ignoring_child(tmp_path: Path) -> None:
     child_pid_file = tmp_path / "sigterm_child.pid"
-    parent_code = (
-        "import os, pathlib, signal, subprocess, sys, time; "
-        "child_code = ("
-        "'import os, pathlib, signal, time; "
-        "signal.signal(signal.SIGTERM, signal.SIG_IGN); "
-        f'pathlib.Path({str(child_pid_file)!r}).write_text(str(os.getpid()), encoding="utf-8"); '
-        "time.sleep(300)'); "
-        "subprocess.Popen([sys.executable, '-c', child_code]); "
-        "signal.signal(signal.SIGTERM, lambda *_: sys.exit(0)); "
-        "time.sleep(300)"
+    child_script = tmp_path / "child.py"
+    child_script.write_text(
+        "import os, pathlib, signal, sys, time\n"
+        "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+        "target = pathlib.Path(sys.argv[1])\n"
+        "tmp = target.with_suffix('.tmp')\n"
+        "tmp.write_text(str(os.getpid()), encoding='utf-8')\n"
+        "tmp.replace(target)\n"
+        "time.sleep(300)\n",
+        encoding="utf-8",
+    )
+    parent_script = tmp_path / "parent.py"
+    parent_script.write_text(
+        "import signal, subprocess, sys, time\n"
+        "subprocess.Popen([sys.executable, sys.argv[1], sys.argv[2]])\n"
+        "signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))\n"
+        "time.sleep(300)\n",
+        encoding="utf-8",
     )
     proc = subprocess.Popen(
-        [sys.executable, "-c", parent_code],
+        [sys.executable, str(parent_script), str(child_script), str(child_pid_file)],
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
