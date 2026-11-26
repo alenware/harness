@@ -12,7 +12,7 @@ true when the PR merges.
 | 3 Property and fuzz gates | merged | Gemini 4 Neon (Antigravity) | GPT gpt-6.2-sol (Codex) | #6 | — |
 | 4 Tasks and trial loop | merged | Gemini 4 Neon (Antigravity) | GPT gpt-6.2-sol (Codex) | #7 | — |
 | 5 Native backend | merged | Gemini 4 Neon (Antigravity) | GPT gpt-6.2-sol (Codex) | #8 | pending (human): real-model run (`uv run harness run tasks/01-truncate-utf8 --backend native --runner docker`) |
-| 6 opencode backend | not started | | | | |
+| 6 opencode backend | merged | Gemini 4 Neon (Antigravity) | GPT gpt-6.2-sol (Codex) | #9 | pending (human): real opencode run (`uv run harness run tasks/01-truncate-utf8 --backend opencode --runner docker`); interactive protected-file refusal check in rendered workspace |
 | 7 Eval and report | not started | | | | |
 | 8 Ten tasks, pilot, publication | not started | | | | |
 
@@ -20,6 +20,17 @@ true when the PR merges.
 
 Newest first. Ten lines or less per phase: what the next builder must know that
 the code does not say.
+
+### Phase 6
+
+- `harness.backends.opencode.create(executable="opencode", model=None, agent="builder", **options)` drives `opencode run --standalone --auto --format json` (`HARNESS_OPENCODE_MODEL` fallback), streams NDJSON to `trajectory.jsonl`, saves `session-export.json` within remaining turn budget (export failures/skips write a warning to `warnings.jsonl` without failing the turn), and kills the process tree on timeout (`TIME_LIMIT`).
+- `harness.opencode_events` parses v2.0.5 streams (`step_start`, `tool_use`, `step_finish`, `text`, `error`, plus `UnknownEvent`/`InvalidJsonEvent`); step limits exit `0` with `CRITICAL - MAXIMUM STEPS REACHED`. Because v2.0.5 omits `step_finish` on final text-only steps, stream-only `Usage` marks unmatched `step_start`s as `known=False`; the backend reads authoritative tokens/cost from `session-export.json` (`known=True`, using per-session deltas on `resume`) and falls back to stream sums only when export fails or lacks fields.
+- `render_opencode_template` renders `opencode.jsonc` (v2 `permissions` list with allows before denies, `external_directory: *` deny, `.harness/**` + template + `task.protected` denies, `mcp.servers.gates.disabled=true`), `.opencode/agents/builder.md`, and `.opencode/plugins/protect.ts` (plain default export without `@opencode/plugin` import, which v2.0.5 silently skips); workspaces with `AGENTS.md`, `opencode.jsonc`, or `.opencode` fail `start` cleanly.
+- **Template protection deviation:** `trial.py` passes the original `Task` to `ProtectedGate` (outside phase 6 Allowed paths), so `ProtectedGate` does not check `opencode.jsonc` or `.opencode/**`; instead `OpencodeBackend` re-renders template files before every turn (`start` and `resume`) and hashes them after every turn, recording any modification/deletion in `warnings.jsonl` (`type: "template_tampered"`) without setting `Turn.error` or changing `stop_reason`.
+- **Confinement limit (spike item 9):** `external_directory` deny blocks opencode's file tools outside the workspace, but **no v2 permission rule stops `shell` from reading host files such as `tasks/<id>/hidden/`**. **opencode results must not be compared with native results until host/shell workspace confinement is solved.**
+- `harness.mcp_server` exposes stdio MCP tool `run_gates` (interactive only, disabled in trials) via `mcp==2.3.0`; runs `protected` (when `HARNESS_TASK` is set), `types`, and visible `tests/`, and never reads `hidden/`.
+- All CI tests run offline via `sys.executable tests/fixtures/opencode/fake_opencode.py` and in-process `mcp.Client(server)` without opencode, Docker, or bash; `mcp` was added to `pyproject.toml` and `uv.lock`.
+- Docker-marked tests from phases 2 and 3 can fail under heavy concurrent load on Windows and pass when rerun alone (seen twice during phase 6 review); they depend on timing.
 
 ### Phase 5
 
