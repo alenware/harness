@@ -804,14 +804,18 @@ def test_template_tamper_recorded_and_restored_on_resume(
     turn1 = backend.start(task, ws, Budget(max_steps=40, max_seconds=15.0), out_dir)
 
     assert turn1.stop_reason is StopReason.DONE
-    assert "opencode.jsonc" in turn1.error
-    assert ".opencode/plugins/protect.ts" in turn1.error
-    warnings_lines = [
-        json.loads(line)["warning"]
+    assert turn1.error == ""
+    warning_entries = [
+        json.loads(line)
         for line in (out_dir / WARNINGS_FILENAME).read_text(encoding="utf-8").splitlines()
         if line.strip()
     ]
-    assert turn1.error in warnings_lines
+    tamper_entries = [e for e in warning_entries if e.get("type") == "template_tampered"]
+    assert len(tamper_entries) == 1
+    assert "opencode.jsonc" in tamper_entries[0]["files"]
+    assert ".opencode/plugins/protect.ts" in tamper_entries[0]["files"]
+    assert "opencode.jsonc" in tamper_entries[0]["warning"]
+    assert ".opencode/plugins/protect.ts" in tamper_entries[0]["warning"]
 
     turn2 = backend.resume(
         turn1.session,

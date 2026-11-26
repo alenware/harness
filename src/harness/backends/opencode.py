@@ -489,13 +489,25 @@ class OpencodeBackend:
         """Warnings recorded during runs (e.g., failed session export)."""
         return tuple(self._warnings)
 
-    def _record_warning(self, out_dir: Path, message: str) -> None:
+    def _record_warning(
+        self,
+        out_dir: Path,
+        message: str,
+        *,
+        warning_type: str | None = None,
+        files: Sequence[str] | None = None,
+    ) -> None:
         self._warnings.append(message)
         logger.warning("%s", message)
+        payload: dict[str, Any] = {"warning": message}
+        if warning_type is not None:
+            payload["type"] = warning_type
+        if files is not None:
+            payload["files"] = list(files)
         try:
             out_dir.mkdir(parents=True, exist_ok=True)
             with (out_dir / WARNINGS_FILENAME).open("a", encoding="utf-8") as fh:
-                fh.write(json.dumps({"warning": message}) + "\n")
+                fh.write(json.dumps(payload) + "\n")
         except OSError:
             logger.warning("Failed to persist warning to %s", out_dir / WARNINGS_FILENAME)
 
@@ -779,8 +791,12 @@ class OpencodeBackend:
                 tamper_msg = "template file(s) modified or deleted during turn: " + ", ".join(
                     tampered
                 )
-                self._record_warning(out_dir, tamper_msg)
-                error = f"{error}\n{tamper_msg}" if error else tamper_msg
+                self._record_warning(
+                    out_dir,
+                    tamper_msg,
+                    warning_type="template_tampered",
+                    files=tampered,
+                )
 
         # Export session within the remaining turn budget without changing stop_reason.
         export_summary: SessionExportSummary | None = None

@@ -34,8 +34,8 @@ the native backend.
    - `resume` re-renders the workspace template files with the remaining step budget
      and runs the same command with `--session <id>` and `Verdict.feedback()` as the
      message. After every turn, the backend hashes the rendered template files and
-     records any modification or deletion in `warnings.jsonl` and `Turn.error` without
-     turning `stop_reason` into `StopReason.ERROR`.
+     records any modification or deletion in `warnings.jsonl` (`type: "template_tampered"`)
+     without setting `Turn.error` or changing `stop_reason`.
 3. **Streaming, timeouts, and process-tree cleanup.**
    - `stdout` is streamed line-by-line into `trajectory.jsonl` inside the backend output
      directory as events arrive.
@@ -133,7 +133,8 @@ workspace:
   `task.source_paths` so the `types` gate does not check them. Because `trial.py` passes
   the original `Task` to `ProtectedGate`, the backend re-renders the template files
   before every turn and verifies their hashes after every turn, recording any tampering
-  in `warnings.jsonl` and `Turn.error`.
+  in `warnings.jsonl` (`type: "template_tampered"`) without setting `Turn.error` or
+  changing `stop_reason`.
 
 ## Versions tested
 
