@@ -8,7 +8,9 @@ use {
         InstructionData, ToAccountMetas,
     },
     attest_logic::{ALL_GATES, GATE_PROTECTED, GATE_TESTS, GATE_TYPES},
-    harness_attest::{accounts, instruction, Attestation, HarnessError, Status},
+    harness_attest::{
+        accounts, instruction, Attestation, Bounty, BountyStatus, HarnessError, Status,
+    },
     litesvm::LiteSVM,
     solana_keypair::Keypair,
     solana_message::{Message, VersionedMessage},
@@ -23,6 +25,9 @@ const CANDIDATE_R1: [u8; 32] = [0xC1; 32];
 const CANDIDATE_R2: [u8; 32] = [0xC2; 32];
 const TAMPERED: [u8; 32] = [0xEE; 32];
 const REPORT: [u8; 32] = [0xD0; 32];
+const OTHER_BASE: [u8; 32] = [0xB1; 32];
+const BOUNTY: u64 = 2_000_000_000;
+const NEVER: i64 = i64::MAX;
 
 struct Env {
     svm: LiteSVM,
@@ -227,4 +232,167 @@ fn author_cannot_approve_own_candidate() {
     assert_eq!(status(&env, &CANDIDATE_R2), Status::Approvable);
     approve(&mut env, &reviewer, CANDIDATE_R2).unwrap();
     assert_eq!(status(&env, &CANDIDATE_R2), Status::Approved);
+}
+
+// ---- Bounty: the funder is `authority`; the money can only reach `author`.
+
+fn bounty_pda(env: &Env, base: &[u8; 32]) -> Pubkey {
+    Pubkey::find_program_address(
+        &[b"bounty", env.policy.as_ref(), env.authority.pubkey().as_ref(), base],
+        &harness_attest::id(),
+    )
+    .0
+}
+
+fn open_bounty(env: &mut Env, base: [u8; 32], amount: u64, expires_at: i64) -> Result<Vec<String>, String> {
+    let ix = Instruction::new_with_bytes(
+        harness_attest::id(),
+        &instruction::OpenBounty { base_digest: base, amount, expires_at }.data(),
+        accounts::OpenBounty {
+            funder: env.authority.pubkey(),
+            policy: env.policy,
+            bounty: bounty_pda(env, &base),
+            system_program: anchor_lang::system_program::ID,
+        }
+        .to_account_metas(None),
+    );
+    let funder = env.authority.insecure_clone();
+    send(&mut env.svm, ix, &funder)
+}
+
+/// Claims the bounty for `base` with the attestation of `digest`, paying `to`.
+/// Sent by the stranger: anyone may trigger the payment.
+fn claim(env: &mut Env, base: [u8; 32], digest: [u8; 32], to: Pubkey) -> Result<Vec<String>, String> {
+    let ix = Instruction::new_with_bytes(
+        harness_attest::id(),
+        &instruction::ClaimBounty {}.data(),
+        accounts::ClaimBounty {
+            policy: env.policy,
+            bounty: bounty_pda(env, &base),
+            attestation: attestation_pda(env, &digest),
+            author: to,
+        }
+        .to_account_metas(None),
+    );
+    let payer = env.stranger.insecure_clone();
+    send(&mut env.svm, ix, &payer)
+}
+
+fn refund(env: &mut Env, signer: &Keypair, base: [u8; 32]) -> Result<Vec<String>, String> {
+    let ix = Instruction::new_with_bytes(
+        harness_attest::id(),
+        &instruction::RefundBounty {}.data(),
+        accounts::RefundBounty { funder: signer.pubkey(), bounty: bounty_pda(env, &base) }
+            .to_account_metas(None),
+    );
+    send(&mut env.svm, ix, signer)
+}
+
+fn bounty(env: &Env, base: &[u8; 32]) -> Bounty {
+    let acc = env.svm.get_account(&bounty_pda(env, base)).unwrap();
+    Bounty::try_deserialize(&mut acc.data.as_slice()).unwrap()
+}
+
+fn lamports(env: &Env, key: &Pubkey) -> u64 {
+    env.svm.get_account(key).map(|a| a.lamports).unwrap_or(0)
+}
+
+#[test]
+fn bounty_pays_the_author_once_approved() {
+    let mut env = setup();
+    let runner = env.runner.insecure_clone();
+    let reviewer = env.reviewer.insecure_clone();
+    let author = env.author.pubkey();
+    open_bounty(&mut env, BASE, BOUNTY, NEVER).unwrap();
+    let escrow_before = lamports(&env, &bounty_pda(&env, &BASE));
+    attest(&mut env, &runner, CANDIDATE_R2, ALL_GATES).unwrap();
+    approve(&mut env, &reviewer, CANDIDATE_R2).unwrap();
+    let author_before = lamports(&env, &author);
+
+    let logs = claim(&mut env, BASE, CANDIDATE_R2, author).unwrap();
+    assert!(logs.iter().any(|l| l.starts_with("Program data: ")), "no event: {logs:?}");
+    assert_eq!(lamports(&env, &author), author_before + BOUNTY);
+    assert_eq!(lamports(&env, &bounty_pda(&env, &BASE)), escrow_before - BOUNTY);
+    let b = bounty(&env, &BASE);
+    assert_eq!(b.status, BountyStatus::Paid);
+    assert_eq!(b.paid_candidate, CANDIDATE_R2);
+
+    let err = claim(&mut env, BASE, CANDIDATE_R2, author).unwrap_err();
+    assert!(err.contains(&code(HarnessError::BountyClosed)), "{err}");
+    assert_eq!(lamports(&env, &author), author_before + BOUNTY);
+}
+
+#[test]
+fn bounty_stays_locked_until_approval() {
+    let mut env = setup();
+    let runner = env.runner.insecure_clone();
+    let author = env.author.pubkey();
+    open_bounty(&mut env, BASE, BOUNTY, NEVER).unwrap();
+    let escrow = lamports(&env, &bounty_pda(&env, &BASE));
+    // Round 1: gates missing, Blocked.
+    attest(&mut env, &runner, CANDIDATE_R1, GATE_PROTECTED | GATE_TESTS | GATE_TYPES).unwrap();
+    let err = claim(&mut env, BASE, CANDIDATE_R1, author).unwrap_err();
+    assert!(err.contains(&code(HarnessError::NotApproved)), "{err}");
+    // Round 2: all gates pass but no reviewer has signed yet.
+    attest(&mut env, &runner, CANDIDATE_R2, ALL_GATES).unwrap();
+    let err = claim(&mut env, BASE, CANDIDATE_R2, author).unwrap_err();
+    assert!(err.contains(&code(HarnessError::NotApproved)), "{err}");
+    assert_eq!(lamports(&env, &bounty_pda(&env, &BASE)), escrow);
+    assert_eq!(bounty(&env, &BASE).status, BountyStatus::Open);
+}
+
+#[test]
+fn bounty_cannot_be_redirected() {
+    let mut env = setup();
+    let runner = env.runner.insecure_clone();
+    let reviewer = env.reviewer.insecure_clone();
+    let stranger = env.stranger.pubkey();
+    let author = env.author.pubkey();
+    open_bounty(&mut env, BASE, BOUNTY, NEVER).unwrap();
+    attest(&mut env, &runner, CANDIDATE_R2, ALL_GATES).unwrap();
+    approve(&mut env, &reviewer, CANDIDATE_R2).unwrap();
+    // Someone else names themselves as the recipient.
+    let err = claim(&mut env, BASE, CANDIDATE_R2, stranger).unwrap_err();
+    assert!(err.contains(&code(HarnessError::WrongAuthor)), "{err}");
+    // A tampered candidate has no attestation account, so there is nothing to claim with.
+    assert!(claim(&mut env, BASE, TAMPERED, author).is_err());
+    assert_eq!(bounty(&env, &BASE).status, BountyStatus::Open);
+}
+
+#[test]
+fn bounty_for_another_task_is_not_paid() {
+    let mut env = setup();
+    let runner = env.runner.insecure_clone();
+    let reviewer = env.reviewer.insecure_clone();
+    let author = env.author.pubkey();
+    open_bounty(&mut env, OTHER_BASE, BOUNTY, NEVER).unwrap();
+    // Approved work, but it starts from BASE, not from the tree the bounty names.
+    attest(&mut env, &runner, CANDIDATE_R2, ALL_GATES).unwrap();
+    approve(&mut env, &reviewer, CANDIDATE_R2).unwrap();
+    let err = claim(&mut env, OTHER_BASE, CANDIDATE_R2, author).unwrap_err();
+    assert!(err.contains(&code(HarnessError::BaseMismatch)), "{err}");
+}
+
+#[test]
+fn bounty_refund_only_after_deadline_and_only_to_funder() {
+    let mut env = setup();
+    let funder = env.authority.insecure_clone();
+    let stranger = env.stranger.insecure_clone();
+    let err = open_bounty(&mut env, BASE, 0, NEVER).unwrap_err();
+    assert!(err.contains(&code(HarnessError::InvalidAmount)), "{err}");
+
+    open_bounty(&mut env, BASE, BOUNTY, NEVER).unwrap();
+    let err = refund(&mut env, &funder, BASE).unwrap_err();
+    assert!(err.contains(&code(HarnessError::BountyNotExpired)), "{err}");
+
+    // Deadline already in the past: refundable at once.
+    open_bounty(&mut env, OTHER_BASE, BOUNTY, 0).unwrap();
+    let err = refund(&mut env, &stranger, OTHER_BASE).unwrap_err();
+    assert!(err.contains(&code(HarnessError::WrongFunder)), "{err}");
+    let escrow = lamports(&env, &bounty_pda(&env, &OTHER_BASE));
+    refund(&mut env, &funder, OTHER_BASE).unwrap();
+    assert_eq!(lamports(&env, &bounty_pda(&env, &OTHER_BASE)), escrow - BOUNTY);
+    assert_eq!(bounty(&env, &OTHER_BASE).status, BountyStatus::Refunded);
+    let err = refund(&mut env, &funder, OTHER_BASE).unwrap_err();
+    assert!(err.contains(&code(HarnessError::BountyClosed)), "{err}");
 }

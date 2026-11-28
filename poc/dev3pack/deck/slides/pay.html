@@ -1,0 +1,25 @@
+<section id="pay" data-transition="fade">
+  <p class="label">Payments</p>
+  <h2>The same record can release a payment.</h2>
+  <div class="row">
+    <div class="col card">
+      <p class="pill pill-sky">1 · Lock</p>
+      <h3 class="gap-top-sm">A funder locks SOL</h3>
+      <p class="small">The bounty is tied to one policy and one task, named by its base digest.</p>
+    </div>
+    <div class="col card">
+      <p class="pill pill-sky">2 · Prove</p>
+      <h3 class="gap-top-sm">A candidate is approved</h3>
+      <p class="small">It passes the required gates and a listed reviewer signs the approval.</p>
+    </div>
+    <div class="col bubble bubble-mango">
+      <p class="pill">3 · Pay</p>
+      <h3 class="gap-top-sm">The author is paid</h3>
+      <p class="small">Anyone can send the claim. The money can only go to the author in the approved record.</p>
+    </div>
+  </div>
+  <p class="small muted gap-top">No approval before the deadline: the funder takes the money back.</p>
+  <p class="warm gap-top-sm">Paid for what passed, not for what was claimed.</p>
+  <div class="foot"><p>Harness</p><p>Where it goes</p></div>
+  <aside>The record can also hold money. A funder opens a bounty: SOL locked in an account of the program, tied to a policy and to the base digest of the task. When a candidate built on that base reaches Approved, anyone can send claim_bounty and the program pays the author named in the attestation. The sender cannot redirect the money, a blocked candidate is not paid, an approved candidate for another task is not paid, and the bounty pays once. After the deadline, only the funder can take the money back. This works for a person, an agent or a robot operator: the payment waits for the proof. It is tested in LiteSVM and not deployed.</aside>
+</section>

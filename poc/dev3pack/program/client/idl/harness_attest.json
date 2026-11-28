@@ -176,6 +176,44 @@
       ]
     },
     {
+      "name": "claim_bounty",
+      "docs": [
+        "Pays the bounty to the author declared in an Approved attestation.",
+        "Anyone may send this; the money can only go to that author."
+      ],
+      "discriminator": [
+        225,
+        157,
+        163,
+        238,
+        239,
+        169,
+        75,
+        226
+      ],
+      "accounts": [
+        {
+          "name": "policy",
+          "relations": [
+            "bounty",
+            "attestation"
+          ]
+        },
+        {
+          "name": "bounty",
+          "writable": true
+        },
+        {
+          "name": "attestation"
+        },
+        {
+          "name": "author",
+          "writable": true
+        }
+      ],
+      "args": []
+    },
+    {
       "name": "init_policy",
       "discriminator": [
         45,
@@ -258,6 +296,117 @@
       ]
     },
     {
+      "name": "open_bounty",
+      "docs": [
+        "Locks `amount` lamports for work that starts from `base_digest`."
+      ],
+      "discriminator": [
+        70,
+        22,
+        252,
+        7,
+        127,
+        88,
+        222,
+        198
+      ],
+      "accounts": [
+        {
+          "name": "funder",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "policy"
+        },
+        {
+          "name": "bounty",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  98,
+                  111,
+                  117,
+                  110,
+                  116,
+                  121
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "policy"
+              },
+              {
+                "kind": "account",
+                "path": "funder"
+              },
+              {
+                "kind": "arg",
+                "path": "base_digest"
+              }
+            ]
+          }
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "base_digest",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        },
+        {
+          "name": "amount",
+          "type": "u64"
+        },
+        {
+          "name": "expires_at",
+          "type": "i64"
+        }
+      ]
+    },
+    {
+      "name": "refund_bounty",
+      "docs": [
+        "Returns an unpaid bounty to its funder once the deadline has passed."
+      ],
+      "discriminator": [
+        167,
+        234,
+        121,
+        108,
+        247,
+        216,
+        216,
+        124
+      ],
+      "accounts": [
+        {
+          "name": "funder",
+          "writable": true,
+          "signer": true,
+          "relations": [
+            "bounty"
+          ]
+        },
+        {
+          "name": "bounty",
+          "writable": true
+        }
+      ],
+      "args": []
+    },
+    {
       "name": "verify",
       "docs": [
         "Read-only check. Fails unless `presented_digest` is the attested",
@@ -312,6 +461,19 @@
       ]
     },
     {
+      "name": "Bounty",
+      "discriminator": [
+        237,
+        16,
+        105,
+        198,
+        19,
+        69,
+        242,
+        234
+      ]
+    },
+    {
       "name": "Policy",
       "discriminator": [
         222,
@@ -350,6 +512,45 @@
         197,
         96,
         50
+      ]
+    },
+    {
+      "name": "BountyOpened",
+      "discriminator": [
+        211,
+        45,
+        110,
+        172,
+        229,
+        249,
+        128,
+        145
+      ]
+    },
+    {
+      "name": "BountyPaid",
+      "discriminator": [
+        60,
+        72,
+        10,
+        171,
+        122,
+        59,
+        238,
+        148
+      ]
+    },
+    {
+      "name": "BountyRefunded",
+      "discriminator": [
+        158,
+        18,
+        109,
+        41,
+        239,
+        13,
+        79,
+        43
       ]
     },
     {
@@ -411,6 +612,36 @@
       "code": 6008,
       "name": "SelfApproval",
       "msg": "Reviewer is the author of this candidate"
+    },
+    {
+      "code": 6009,
+      "name": "InvalidAmount",
+      "msg": "Bounty amount must be greater than zero"
+    },
+    {
+      "code": 6010,
+      "name": "BountyClosed",
+      "msg": "Bounty was already paid or refunded"
+    },
+    {
+      "code": 6011,
+      "name": "BaseMismatch",
+      "msg": "Candidate does not start from the base tree this bounty pays for"
+    },
+    {
+      "code": 6012,
+      "name": "BountyNotExpired",
+      "msg": "Bounty deadline has not passed yet"
+    },
+    {
+      "code": 6013,
+      "name": "WrongAuthor",
+      "msg": "Recipient is not the author recorded in the attestation"
+    },
+    {
+      "code": 6014,
+      "name": "WrongFunder",
+      "msg": "Signer is not the funder of this bounty"
     }
   ],
   "types": [
@@ -582,6 +813,177 @@
                 "name": "Status"
               }
             }
+          }
+        ]
+      }
+    },
+    {
+      "name": "Bounty",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "policy",
+            "type": "pubkey"
+          },
+          {
+            "name": "funder",
+            "type": "pubkey"
+          },
+          {
+            "name": "base_digest",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "amount",
+            "type": "u64"
+          },
+          {
+            "name": "expires_at",
+            "type": "i64"
+          },
+          {
+            "name": "status",
+            "type": {
+              "defined": {
+                "name": "BountyStatus"
+              }
+            }
+          },
+          {
+            "name": "paid_candidate",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "bump",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "BountyOpened",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "policy",
+            "type": "pubkey"
+          },
+          {
+            "name": "funder",
+            "type": "pubkey"
+          },
+          {
+            "name": "base_digest",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "amount",
+            "type": "u64"
+          },
+          {
+            "name": "expires_at",
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "BountyPaid",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "policy",
+            "type": "pubkey"
+          },
+          {
+            "name": "base_digest",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "candidate_digest",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "author",
+            "type": "pubkey"
+          },
+          {
+            "name": "amount",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "BountyRefunded",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "policy",
+            "type": "pubkey"
+          },
+          {
+            "name": "base_digest",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "funder",
+            "type": "pubkey"
+          },
+          {
+            "name": "amount",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "BountyStatus",
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "Open"
+          },
+          {
+            "name": "Paid"
+          },
+          {
+            "name": "Refunded"
           }
         ]
       }
