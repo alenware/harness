@@ -1,0 +1,21 @@
+<section id="round1" data-transition="push">
+  <p class="label">Demo · scene 1 of 3</p>
+  <h2>Round 1: the agent’s first try is blocked.</h2>
+  <div class="row">
+    <div class="col stack">
+      <div class="row center" style="gap:16px"><p class="pill pill-sky">Passed</p><p>Protected, tests, types</p></div>
+      <div class="row center" style="gap:16px"><p class="pill pill-quiet">Not passed</p><p>Properties, fuzz</p></div>
+      <p class="lead">Mask <b>7</b> of 31.</p>
+      <p class="small muted">Trying to approve it returns PolicyNotMet. Verifying it returns NotApproved.</p>
+    </div>
+    <div class="col bubble bubble-mango">
+      <p class="label">Counterexample found</p>
+      <p class="code gap-top-sm">test_roundtrip(data=b'\x00\x01')</p>
+      <p class="small gap-top-sm">A property test found an input the codec could not encode and decode back.</p>
+      <h3 class="gap-top">Status: Blocked</h3>
+    </div>
+  </div>
+  <p class="hash muted gap-top">Candidate 62b85106990d24060641aa17f767e2592e70e4b849c5401a426f53dd72b63ead</p>
+  <div class="foot"><p>Harness</p><p>Demo on an RLE codec task</p></div>
+  <aside>Scene one. The task is a run-length codec. The agent’s first candidate passes the protected-files check, the hidden tests and the type check, but not the property and fuzz gates. Hypothesis reports a counterexample: the two bytes zero, one. The mask is 7 out of 31, so the record is Blocked. A reviewer who tries to approve it gets PolicyNotMet.</aside>
+</section>

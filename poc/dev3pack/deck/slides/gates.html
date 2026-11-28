@@ -1,0 +1,34 @@
+<section id="gates" data-transition="fade">
+  <p class="label">Step 1 · Judge</p>
+  <h2>Five gates. No opinions.</h2>
+  <div class="row" style="gap:24px">
+    <div class="col card">
+      <p class="pill">Bit 1</p>
+      <h3 class="gap-top-sm">Protected</h3>
+      <p class="small">Guarded files stay untouched.</p>
+    </div>
+    <div class="col card">
+      <p class="pill">Bit 2</p>
+      <h3 class="gap-top-sm">Tests</h3>
+      <p class="small">Hidden tests the agent never sees.</p>
+    </div>
+    <div class="col card">
+      <p class="pill">Bit 4</p>
+      <h3 class="gap-top-sm">Types</h3>
+      <p class="small">A strict type check.</p>
+    </div>
+    <div class="col card">
+      <p class="pill">Bit 8</p>
+      <h3 class="gap-top-sm">Properties</h3>
+      <p class="small">3 properties, 200 examples each.</p>
+    </div>
+    <div class="col card">
+      <p class="pill">Bit 16</p>
+      <h3 class="gap-top-sm">Fuzz</h3>
+      <p class="small">50,000 guided iterations.</p>
+    </div>
+  </div>
+  <p class="lead gap-top">All five passed is mask <b>31</b>. Anything less is <b>Blocked</b>.</p>
+  <div class="foot"><p>Harness</p><p>How it works</p></div>
+  <aside>The gates run in this order: protected files, hidden tests, type check, Hypothesis properties, and coverage-guided fuzzing with Atheris. Each gate is one bit. The numbers on the slide are the ones from the demo task, an RLE codec: three properties with 200 examples each, and 50,000 fuzz iterations. The agent only gets a short summary of a failure, never the source of the hidden tests.</aside>
+</section>

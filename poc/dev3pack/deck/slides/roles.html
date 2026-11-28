@@ -1,0 +1,26 @@
+<section id="roles" data-transition="fade">
+  <p class="label">Separation of roles</p>
+  <h2>Nobody approves their own work.</h2>
+  <div class="row">
+    <div class="col card">
+      <p class="pill pill-quiet">Runner</p>
+      <h3 class="gap-top-sm">Attests</h3>
+      <p class="small">Signs the gate results and names the author of the candidate.</p>
+    </div>
+    <div class="col card">
+      <p class="pill pill-quiet">Author</p>
+      <h3 class="gap-top-sm">Is recorded</h3>
+      <p class="small">Human or agent. Stored with the candidate, for good.</p>
+    </div>
+    <div class="col card">
+      <p class="pill pill-quiet">Reviewer</p>
+      <h3 class="gap-top-sm">Approves</h3>
+      <p class="small">Signs the approval, and must be a different key from the author.</p>
+    </div>
+  </div>
+  <div class="bubble bubble-navy gap-top">
+    <p>If the author is also on the reviewer list, the program still says no: <b>SelfApproval</b>.</p>
+  </div>
+  <div class="foot"><p>Harness</p><p>Why it holds</p></div>
+  <aside>The policy lists who may run the gates and who may review. The runner declares the author when it attests. From then on that key cannot approve this candidate, even if it is an authorized reviewer. There is a test for exactly that case. One limit to say out loud: the author is declared by the runner and does not sign.</aside>
+</section>

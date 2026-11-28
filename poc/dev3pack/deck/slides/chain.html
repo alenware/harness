@@ -1,0 +1,23 @@
+<section id="chain" class="navy" data-transition="fade">
+  <p class="label">Step 3 · Record</p>
+  <h2>The chain answers one question.</h2>
+  <div class="bubble">
+    <p class="warm" style="color:#9A5B00">“Is this exact candidate, with this digest, approved?”</p>
+  </div>
+  <div class="row gap-top">
+    <div class="col">
+      <h3>Small on purpose</h3>
+      <p class="small">Only hashes, a gate mask and the decision go on-chain.</p>
+    </div>
+    <div class="col">
+      <h3>Signed by role</h3>
+      <p class="small">A listed runner signs the attestation. A listed reviewer signs the approval.</p>
+    </div>
+    <div class="col">
+      <h3>Anyone can check</h3>
+      <p class="small">The record’s address comes from the digest. No account means not approved.</p>
+    </div>
+  </div>
+  <div class="foot"><p>Harness</p><p>How it works</p></div>
+  <aside>The Solana program is called harness_attest and is built with Anchor. It has four instructions: init_policy, attest, approve and verify. The attestation account lives at an address derived from the policy and the candidate digest, so a client that is handed a digest can look up the record directly. If nothing is there, the candidate is not approved.</aside>
+</section>
