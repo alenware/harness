@@ -1,0 +1,564 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Harness · Plan del rediseño: veredicto disputable</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+  @page { size: A4; margin: 0; }
+  :root {
+    --ink: #14171c; --ink-2: #4a515c; --ink-3: #7b838f;
+    --paper: #fbfaf7; --card: #ffffff; --line: #e4e1d9;
+    --night: #0e1116; --night-2: #171c24; --night-line: #2a313c;
+    --acc: #1f9d6b; --acc-soft: #e3f4ec; --acc-bright: #4be3a4;
+    --warn: #b7791f; --warn-soft: #fbf1dc;
+    --bad: #c0392b; --bad-soft: #fbe6e2;
+    --you: #2f5fd0; --you-soft: #e4ecfb;
+    --cdx: #7a4bc4; --cdx-soft: #efe7fa;
+  }
+  * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  html, body { margin: 0; padding: 0; background: var(--paper); color: var(--ink);
+    font-family: "Inter", "Segoe UI", system-ui, sans-serif; font-size: 10pt; line-height: 1.5; }
+  .page { width: 210mm; height: 297mm; padding: 16mm 18mm 14mm; position: relative;
+    page-break-after: always; overflow: hidden; display: flex; flex-direction: column; }
+  .page:last-child { page-break-after: auto; }
+  h1, h2, h3 { font-family: "Space Grotesk", "Segoe UI", sans-serif; margin: 0; line-height: 1.12; }
+  h2 { font-size: 23pt; font-weight: 700; letter-spacing: -0.02em; }
+  h3 { font-size: 11pt; font-weight: 600; }
+  p { margin: 0; }
+  code, .mono { font-family: "JetBrains Mono", Consolas, monospace; font-size: 8.2pt; }
+  code { background: #efede6; padding: 1px 4px; border-radius: 3px; }
+  .eyebrow { font-family: "JetBrains Mono", Consolas, monospace; font-size: 7.8pt; letter-spacing: 0.14em;
+    text-transform: uppercase; color: var(--acc); font-weight: 600; margin-bottom: 4mm; }
+  .lede { font-size: 11pt; color: var(--ink-2); max-width: 160mm; margin-top: 3.5mm; }
+  .head { margin-bottom: 6.5mm; }
+  .foot { margin-top: auto; padding-top: 4mm; display: flex; justify-content: space-between;
+    font-family: "JetBrains Mono", Consolas, monospace; font-size: 7.2pt; color: var(--ink-3);
+    border-top: 1px solid var(--line); letter-spacing: 0.06em; }
+
+  .cover { background: var(--night); color: #eef1f5; padding: 22mm 20mm 18mm; }
+  .cover .eyebrow { color: var(--acc-bright); }
+  .cover h1 { font-size: 60pt; font-weight: 700; letter-spacing: -0.04em; margin-top: 24mm; }
+  .cover .sub { font-family: "Space Grotesk", sans-serif; font-size: 21pt; font-weight: 500; color: #aab3c0; margin-top: 3mm; }
+  .cover .tag { font-size: 12.5pt; color: #c9d0da; max-width: 140mm; margin-top: 11mm; line-height: 1.55; }
+  .pipe { display: flex; align-items: stretch; margin-top: 18mm; }
+  .pipe .node { flex: 1; background: var(--night-2); border: 1px solid var(--night-line); border-radius: 8px; padding: 5mm; }
+  .pipe .node .k { font-family: "JetBrains Mono", monospace; font-size: 7.5pt; color: var(--acc-bright); letter-spacing: 0.12em; text-transform: uppercase; }
+  .pipe .node .t { font-family: "Space Grotesk", sans-serif; font-size: 13pt; font-weight: 600; margin-top: 2mm; }
+  .pipe .node .d { font-size: 8.8pt; color: #9aa4b2; margin-top: 1.5mm; line-height: 1.45; }
+  .pipe .arrow { width: 9mm; display: flex; align-items: center; justify-content: center; color: var(--acc-bright); font-size: 14pt; }
+  .meta { margin-top: auto; display: grid; grid-template-columns: repeat(3, 1fr); gap: 6mm; border-top: 1px solid var(--night-line); padding-top: 7mm; }
+  .meta .k { font-family: "JetBrains Mono", monospace; font-size: 7.2pt; color: #7f8998; letter-spacing: 0.12em; text-transform: uppercase; }
+  .meta .v { font-family: "Space Grotesk", sans-serif; font-size: 12pt; font-weight: 600; margin-top: 1.5mm; }
+  .meta .v small { display: block; font-family: "Inter", sans-serif; font-weight: 400; font-size: 8.6pt; color: #9aa4b2; margin-top: 0.5mm; }
+
+  .grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5mm; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 6mm; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 4.5mm; }
+  .card .k { font-family: "JetBrains Mono", monospace; font-size: 7.4pt; letter-spacing: 0.12em; text-transform: uppercase; color: var(--ink-3); }
+  .card .big { font-family: "Space Grotesk", sans-serif; font-size: 26pt; font-weight: 700; letter-spacing: -0.03em; line-height: 1; margin: 3mm 0 1mm; color: var(--acc); }
+  .card .big small { font-size: 10pt; font-weight: 500; color: var(--ink-2); letter-spacing: 0; }
+  .card h3 { margin-top: 2mm; }
+  .card p { font-size: 9pt; color: var(--ink-2); margin-top: 1.6mm; }
+  .sect { font-family: "Space Grotesk", sans-serif; font-size: 12.5pt; font-weight: 600; margin: 6.5mm 0 3mm; }
+  ul.clean { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2mm; }
+  ul.clean li { padding-left: 6mm; position: relative; font-size: 9.4pt; color: var(--ink-2); }
+  ul.clean li b { color: var(--ink); font-weight: 600; }
+  ul.clean li::before { content: ""; position: absolute; left: 0; top: 1.6mm; width: 3mm; height: 3mm; border-radius: 50%; }
+  ul.ok li::before { background: var(--acc); }
+  ul.no li::before { background: transparent; border: 1.5px solid var(--warn); }
+  ul.out li::before { background: var(--bad); }
+  .note { background: var(--warn-soft); border-radius: 8px; padding: 3.6mm 4.6mm; font-size: 9.1pt; color: #5d4210; margin-top: 5mm; }
+  .note b { color: #3f2c08; }
+  .note.good { background: var(--acc-soft); color: #14543a; }
+  .note.good b { color: #0d3d29; }
+  .fig { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 4mm 4mm 3mm; }
+  .fig svg { display: block; width: 100%; height: auto; }
+  .cap { font-size: 8.4pt; color: var(--ink-3); margin-top: 2mm; }
+
+  table { width: 100%; border-collapse: collapse; font-size: 8.9pt; }
+  th { text-align: left; font-family: "JetBrains Mono", monospace; font-size: 7.2pt; letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink-3); font-weight: 600; padding: 0 3mm 2mm 0; border-bottom: 1.5px solid var(--ink); }
+  td { padding: 2.2mm 3mm 2.2mm 0; border-bottom: 1px solid var(--line); vertical-align: top; color: var(--ink-2); }
+  td:first-child { color: var(--ink); font-weight: 500; }
+  .pill { display: inline-block; font-family: "JetBrains Mono", monospace; font-size: 7pt; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; padding: 0.8mm 2.2mm; border-radius: 20px; white-space: nowrap; }
+  .pill.you { background: var(--you-soft); color: var(--you); }
+  .pill.ai { background: var(--acc-soft); color: var(--acc); }
+  .pill.cdx { background: var(--cdx-soft); color: var(--cdx); }
+  .pill.new { background: var(--acc-soft); color: var(--acc); }
+  .pill.chg { background: var(--warn-soft); color: var(--warn); }
+  .pill.del { background: var(--bad-soft); color: var(--bad); }
+  .pill.keep { background: #ecebe6; color: var(--ink-2); }
+  .wp { display: grid; grid-template-columns: 10mm 1fr 30mm; gap: 3.5mm; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 3.2mm 4mm; align-items: start; }
+  .wp .num { font-family: "Space Grotesk", sans-serif; font-size: 17pt; font-weight: 700; color: var(--acc); line-height: 1; }
+  .wp p { font-size: 8.9pt; color: var(--ink-2); margin-top: 0.8mm; }
+  .wp .done { color: var(--ink); }
+  .wp .done b { color: var(--acc); font-weight: 600; }
+  .wp .side { display: flex; flex-direction: column; gap: 1.2mm; align-items: flex-end; }
+  .tl { display: flex; flex-direction: column; gap: 2.6mm; }
+
+  svg text { font-family: "Inter", "Segoe UI", sans-serif; fill: #14171c; }
+  svg .t { font-family: "Space Grotesk", "Segoe UI", sans-serif; font-weight: 600; font-size: 13px; }
+  svg .s { font-size: 10.5px; fill: #4a515c; }
+  svg .m { font-family: "JetBrains Mono", Consolas, monospace; font-size: 9.5px; fill: #4a515c; }
+  svg .k { font-family: "JetBrains Mono", Consolas, monospace; font-size: 9px; letter-spacing: 1.2px; fill: #7b838f; }
+  svg .box { fill: #fff; stroke: #cfcbc0; stroke-width: 1.2; }
+  svg .gbox { fill: #e3f4ec; stroke: #1f9d6b; stroke-width: 1.2; }
+  svg .wbox { fill: #fbf1dc; stroke: #b7791f; stroke-width: 1.2; }
+  svg .rbox { fill: #fbe6e2; stroke: #c0392b; stroke-width: 1.2; }
+  svg .nbox { fill: #0e1116; stroke: #0e1116; }
+  svg .ln { stroke: #4a515c; stroke-width: 1.4; fill: none; }
+  svg .lg { stroke: #1f9d6b; stroke-width: 1.6; fill: none; }
+  svg .lr { stroke: #c0392b; stroke-width: 1.6; fill: none; }
+</style>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#4a515c"/></marker>
+    <marker id="ag" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1f9d6b"/></marker>
+    <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#c0392b"/></marker>
+  </defs>
+</svg>
+
+<!-- 1 · PORTADA -->
+<section class="page cover">
+  <div class="eyebrow">Dev3pack hackathon · plan del rediseño</div>
+  <h1>Harness</h1>
+  <div class="sub">Del runner de confianza al veredicto disputable</div>
+  <p class="tag">Qué construimos, por qué cambiamos el diseño, qué se conserva, qué se tira y cómo nos repartimos el trabajo. Escrito para alguien que llega al proyecto sin haber visto nada.</p>
+
+  <div class="pipe">
+    <div class="node"><div class="k">Hoy</div><div class="t">Se cree al runner</div><div class="d">Un runner autorizado firma qué gates pasaron y el programa lo da por bueno.</div></div>
+    <div class="arrow">→</div>
+    <div class="node"><div class="k">Cambio</div><div class="t">Fianza y disputa</div><div class="d">Cualquiera atestigua, con dinero en juego. Cualquiera puede re-ejecutar y disputar.</div></div>
+    <div class="arrow">→</div>
+    <div class="node"><div class="k">Objetivo</div><div class="t">Fallo probado en cadena</div><div class="d">Un contraejemplo se comprueba en una transacción, sin árbitro.</div></div>
+  </div>
+
+  <div class="meta">
+    <div><div class="k">Fecha</div><div class="v">28 nov 2026<small>versión 1 del plan</small></div></div>
+    <div><div class="k">Repositorio</div><div class="v">alenware/harness<small>rama hackathon/dev3pack-poc · todo bajo poc/dev3pack</small></div></div>
+    <div><div class="k">Estado</div><div class="v">Propuesta<small>ningún cambio de este plan está construido</small></div></div>
+  </div>
+</section>
+
+<!-- 2 · CONTEXTO -->
+<section class="page">
+  <div class="head">
+    <div class="eyebrow">01 · Contexto</div>
+    <h2>Qué es Harness y qué hay construido.</h2>
+    <p class="lede">Harness le da una tarea a un agente de código y decide con comprobaciones deterministas si el resultado se acepta. El hackathon añade Solana: registrar esa decisión y pagar por ella.</p>
+  </div>
+
+  <div class="fig">
+    <svg viewBox="0 0 700 150">
+      <text class="k" x="0" y="12">LOS CINCO GATES, EN ORDEN. EL PRIMERO QUE FALLA DETIENE LA RONDA.</text>
+      <g>
+        <rect class="box" x="0" y="26" width="128" height="74" rx="7"/><text class="t" x="12" y="48">1 · protected</text><text class="s" x="12" y="66">No tocó archivos</text><text class="s" x="12" y="80">prohibidos</text>
+        <rect class="box" x="143" y="26" width="128" height="74" rx="7"/><text class="t" x="155" y="48">2 · tests</text><text class="s" x="155" y="66">Tests ocultos que el</text><text class="s" x="155" y="80">agente no ve</text>
+        <rect class="box" x="286" y="26" width="128" height="74" rx="7"/><text class="t" x="298" y="48">3 · types</text><text class="s" x="298" y="66">mypy en modo</text><text class="s" x="298" y="80">estricto</text>
+        <rect class="gbox" x="429" y="26" width="128" height="74" rx="7"/><text class="t" x="441" y="48">4 · properties</text><text class="s" x="441" y="66">Hypothesis genera</text><text class="s" x="441" y="80">entradas</text>
+        <rect class="gbox" x="572" y="26" width="128" height="74" rx="7"/><text class="t" x="584" y="48">5 · fuzz</text><text class="s" x="584" y="66">Atheris, guiado por</text><text class="s" x="584" y="80">cobertura</text>
+        <path class="ln" d="M128,63 L141,63" marker-end="url(#a)"/><path class="ln" d="M271,63 L284,63" marker-end="url(#a)"/><path class="ln" d="M414,63 L427,63" marker-end="url(#a)"/><path class="ln" d="M557,63 L570,63" marker-end="url(#a)"/>
+      </g>
+      <text class="s" x="0" y="124">El resultado se resume en una máscara de 5 bits: 31 significa que pasaron los cinco, 7 que pasaron solo los tres primeros.</text>
+      <text class="s" x="0" y="140">Los gates 4 y 5 (en verde) buscan una entrada que rompa el código. Cuando la encuentran, devuelven un contraejemplo concreto.</text>
+    </svg>
+  </div>
+
+  <div class="sect">Lo que ya existe en <span class="mono">poc/dev3pack</span></div>
+  <div class="grid3">
+    <div class="card"><div class="k">Python</div><h3>Harness y tareas</h3><p>Los cinco gates, dos backends de agente y un backend <code>scripted</code> que repite siempre la misma demo sin usar un modelo.</p></div>
+    <div class="card"><div class="k">Rust</div><h3>Revisor y digests</h3><p>Calcula el digest del candidato (el árbol exacto de archivos) y empaqueta la evidencia. Python y Rust dan el mismo digest.</p></div>
+    <div class="card"><div class="k">Solana · Anchor</div><h3><span class="mono">harness_attest</span></h3><p>Siete instrucciones: política, atestación, aprobación, verificación y un bounty en SOL. 29 tests pasan en LiteSVM. No está desplegado.</p></div>
+  </div>
+
+  <div class="sect">La tarea de demo: <span class="mono">speed-limiter</span></div>
+  <div class="grid2">
+    <div>
+      <p style="font-size:9.4pt;color:var(--ink-2)">Una función de control de un robot móvil: recibe la velocidad actual y la que pide el planificador, y devuelve la orden de este ciclo. Reglas: no superar <code>max_speed</code>, no cambiar más de <code>max_step</code> por ciclo y no alejarse nunca del objetivo.</p>
+      <p style="font-size:9.4pt;color:var(--ink-2);margin-top:2.5mm">Hay un candidato correcto (<code>oracle</code>) y otro con un fallo puesto a propósito (<code>planted</code>): si se pide una marcha atrás más rápida que el límite, la orden sale hacia delante.</p>
+    </div>
+    <div class="card" style="background:var(--bad-soft);border-color:#eec3bb">
+      <div class="k" style="color:var(--bad)">Contraejemplo real de la ronda 1</div>
+      <p class="mono" style="color:var(--ink);margin-top:2.5mm">current=0, target=-2,<br>max_speed=1, max_step=1</p>
+      <p style="margin-top:2.5mm">El candidato <code>planted</code> devuelve 1: el robot avanza cuando se le pidió retroceder. Los cinco tests ocultos no lo detectan; la propiedad sí.</p>
+    </div>
+  </div>
+
+  <div class="note"><b>Por qué importa para el hackathon:</b> la investigación previa (Notion del equipo) recoge que ya ganaron proyectos de trabajo de código con escrow (BuildersClaw, gran premio en GenLayer Bradbury) y de evaluación de robots (CrowdBrain, 30.000 USD en Solana Frontier). La lección que se repite: enseñar el caso difícil, cuando alguien miente o dos evaluadores no coinciden.</div>
+
+  <div class="foot"><span>HARNESS · PLAN DEL REDISEÑO</span><span>02 / 11</span></div>
+</section>
+
+<!-- 3 · PROBLEMA -->
+<section class="page">
+  <div class="head">
+    <div class="eyebrow">02 · El problema</div>
+    <h2>El diseño actual paga con la palabra de un runner.</h2>
+    <p class="lede">El programa no puede ejecutar los gates. Guarda lo que le dice un firmante autorizado, y a partir de ahí todo depende de que ese firmante sea honesto.</p>
+  </div>
+
+  <div class="fig">
+    <svg viewBox="0 0 700 250">
+      <text class="k" x="0" y="12">FLUJO ACTUAL</text>
+      <rect class="box" x="0" y="28" width="124" height="66" rx="7"/><text class="t" x="12" y="50">Runner</text><text class="s" x="12" y="67">Ejecuta los gates</text><text class="s" x="12" y="81">fuera de la cadena</text>
+      <rect class="box" x="144" y="28" width="124" height="66" rx="7"/><text class="t" x="156" y="50">attest</text><text class="s" x="156" y="67">Firma digest, máscara</text><text class="s" x="156" y="81">y autor</text>
+      <rect class="box" x="288" y="28" width="124" height="66" rx="7"/><text class="t" x="300" y="50">Programa</text><text class="s" x="300" y="67">Guarda la máscara</text><text class="s" x="300" y="81">tal como llega</text>
+      <rect class="box" x="432" y="28" width="124" height="66" rx="7"/><text class="t" x="444" y="50">approve</text><text class="s" x="444" y="67">Un revisor de la</text><text class="s" x="444" y="81">lista firma</text>
+      <rect class="box" x="576" y="28" width="124" height="66" rx="7"/><text class="t" x="588" y="50">claim_bounty</text><text class="s" x="588" y="67">Paga al autor del</text><text class="s" x="588" y="81">primer aprobado</text>
+      <path class="ln" d="M124,61 L142,61" marker-end="url(#a)"/><path class="ln" d="M268,61 L286,61" marker-end="url(#a)"/><path class="ln" d="M412,61 L430,61" marker-end="url(#a)"/><path class="ln" d="M556,61 L574,61" marker-end="url(#a)"/>
+
+      <text class="k" x="0" y="128">DÓNDE HAY QUE FIARSE</text>
+      <path class="lr" d="M206,96 L206,140" marker-end="url(#ar)"/>
+      <rect class="rbox" x="60" y="142" width="292" height="44" rx="7"/><text class="t" x="72" y="160">1 · La máscara no se comprueba</text><text class="s" x="72" y="176">Si el runner firma 31 para un candidato roto, queda 31.</text>
+      <rect class="rbox" x="60" y="198" width="292" height="44" rx="7"/><text class="t" x="72" y="216">2 · El autor no firma</text><text class="s" x="72" y="232">Lo declara el runner, que puede poner a cualquiera.</text>
+      <path class="lr" d="M494,96 L494,140" marker-end="url(#ar)"/>
+      <rect class="rbox" x="376" y="142" width="324" height="44" rx="7"/><text class="t" x="388" y="160">3 · Runner y revisor pueden ponerse de acuerdo</text><text class="s" x="388" y="176">Juntos aprueban cualquier cosa y cobran el bounty.</text>
+      <rect class="rbox" x="376" y="198" width="324" height="44" rx="7"/><text class="t" x="388" y="216">4 · Las reglas no están fijadas</text><text class="s" x="388" y="232">El bounty no dice con qué tests ni con qué imagen se juzga.</text>
+    </svg>
+  </div>
+
+  <div class="grid2" style="margin-top:6mm">
+    <div>
+      <div class="sect" style="margin-top:0">Qué garantiza hoy</div>
+      <ul class="clean ok">
+        <li>El dinero solo sale hacia el autor de una atestación aprobada, o de vuelta a quien lo puso al vencer el plazo.</li>
+        <li>Quien envía el cobro no puede cambiar el destinatario.</li>
+        <li>Se paga una sola vez.</li>
+        <li>Un cambio de un carácter tras aprobar cambia el digest y la verificación falla.</li>
+      </ul>
+    </div>
+    <div>
+      <div class="sect" style="margin-top:0">Qué no garantiza</div>
+      <ul class="clean out">
+        <li>Que los gates se ejecutaran, ni que el resultado fuera el firmado.</li>
+        <li>Que cobre quien escribió el código.</li>
+        <li>Que el trabajo sea bueno: basta el acuerdo entre dos firmantes.</li>
+        <li>Que el runner usara los tests que el comprador tenía en mente.</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="note"><b>Conclusión:</b> así, la cadena solo añade un registro de quién firmó qué. Para alguien que pone dinero y no conoce al runner, eso no basta. El Notion lo dice con otras palabras: una firma dice quién atestiguó; solo una evaluación independiente dice si era verdad.</div>
+
+  <div class="foot"><span>HARNESS · PLAN DEL REDISEÑO</span><span>03 / 11</span></div>
+</section>
+
+<!-- 4 · LA IDEA -->
+<section class="page">
+  <div class="head">
+    <div class="eyebrow">03 · La idea</div>
+    <h2>No se puede probar que algo pasa.<br>Sí se puede probar que falla.</h2>
+    <p class="lede">Demostrar en la cadena que un candidato cumple una propiedad para todas las entradas es inviable. Demostrar que la incumple solo requiere una entrada.</p>
+  </div>
+
+  <div class="fig">
+    <svg viewBox="0 0 700 208">
+      <rect class="wbox" x="0" y="8" width="335" height="192" rx="8"/>
+      <text class="k" x="16" y="30" style="fill:#b7791f">«PASA»: AFIRMACIÓN</text>
+      <text class="t" x="16" y="52" style="font-size:14px">Nadie puede comprobarla en la cadena</text>
+      <text class="s" x="16" y="76">Habría que ejecutar Python, los tests ocultos y</text>
+      <text class="s" x="16" y="91">50.000 iteraciones de fuzzing dentro de una transacción.</text>
+      <text class="t" x="16" y="122">Qué hacemos</text>
+      <text class="s" x="16" y="140">Quien la firma deposita una fianza y espera una ventana</text>
+      <text class="s" x="16" y="155">de disputa. Si nadie la tumba, se da por buena.</text>
+      <text class="s" x="16" y="180" style="fill:#5d4210">Sigue siendo una afirmación, pero mentir cuesta dinero.</text>
+
+      <rect class="gbox" x="365" y="8" width="335" height="192" rx="8"/>
+      <text class="k" x="381" y="30" style="fill:#1f9d6b">«FALLA»: PRUEBA</text>
+      <text class="t" x="381" y="52" style="font-size:14px">Cualquiera puede comprobarla en la cadena</text>
+      <text class="s" x="381" y="76">Basta ejecutar el candidato una vez con la entrada del</text>
+      <text class="s" x="381" y="91">contraejemplo y evaluar la propiedad sobre la salida.</text>
+      <text class="t" x="381" y="122">Qué hacemos</text>
+      <text class="s" x="381" y="140">La propiedad vive en el programa. El candidato es</text>
+      <text class="s" x="381" y="155">ejecutable en la cadena. Disputar es una transacción.</text>
+      <text class="s" x="381" y="180" style="fill:#14543a">No interviene ningún árbitro ni hace falta fiarse de nadie.</text>
+    </svg>
+  </div>
+
+  <div class="sect">La disputa, en una transacción</div>
+  <div class="fig">
+    <svg viewBox="0 0 700 196">
+      <rect class="box" x="0" y="40" width="150" height="92" rx="7"/><text class="t" x="12" y="62">Retador</text><text class="s" x="12" y="80">Re-ejecuta los gates</text><text class="s" x="12" y="94">en su máquina y</text><text class="s" x="12" y="108">encuentra una entrada</text><text class="s" x="12" y="122">que rompe la regla</text>
+      <rect class="nbox" x="222" y="14" width="256" height="170" rx="8"/>
+      <text class="k" x="238" y="36" style="fill:#4be3a4">PROGRAMA HARNESS</text>
+      <text x="238" y="60" style="fill:#eef1f5;font-size:11.5px">1 · Comprueba que hay un veredicto abierto</text>
+      <text x="238" y="80" style="fill:#eef1f5;font-size:11.5px">2 · Llama al candidato con la entrada</text>
+      <text x="238" y="100" style="fill:#eef1f5;font-size:11.5px">3 · Lee la salida</text>
+      <text x="238" y="120" style="fill:#eef1f5;font-size:11.5px">4 · Evalúa la propiedad</text>
+      <text x="238" y="146" style="fill:#9aa4b2;font-size:10.5px">Si la propiedad se rompe: la fianza pasa</text>
+      <text x="238" y="161" style="fill:#9aa4b2;font-size:10.5px">al retador y el candidato queda marcado.</text>
+      <rect class="box" x="550" y="40" width="150" height="92" rx="7"/><text class="t" x="562" y="62">Candidato</text><text class="s" x="562" y="80">Programa propio, no</text><text class="s" x="562" y="94">actualizable. Una</text><text class="s" x="562" y="108">función pura: entrada</text><text class="s" x="562" y="122">→ salida</text>
+      <path class="ln" d="M150,74 L220,74" marker-end="url(#a)"/><text class="m" x="158" y="67">(0,-2,1,1)</text>
+      <path class="ln" d="M478,74 L548,74" marker-end="url(#a)"/><text class="m" x="494" y="67">CPI</text>
+      <path class="ln" d="M550,104 L480,104" marker-end="url(#a)"/><text class="m" x="496" y="120">salida=1</text>
+      <path class="lg" d="M222,150 L152,150" marker-end="url(#ag)"/><text class="m" x="160" y="166" style="fill:#1f9d6b">fianza</text>
+    </svg>
+    <p class="cap">Con el candidato <span class="mono">planted</span>: la salida es 1 con objetivo −2, así que «nunca se aleja del objetivo» se rompe. Con el candidato correcto, la misma transacción falla y no se mueve nada.</p>
+  </div>
+
+  <div class="grid2" style="margin-top:5mm">
+    <div class="note good" style="margin-top:0"><b>Qué cambia para Hypothesis y el fuzzer:</b> dejan de ser jueces y pasan a ser buscadores. Trabajan fuera de la cadena todo el tiempo que haga falta; la cadena solo verifica una ejecución.</div>
+    <div class="note" style="margin-top:0"><b>Sin comprobar todavía:</b> que la llamada al candidato y la evaluación de la propiedad quepan en el límite de cómputo de una transacción de Solana. Es lo primero que hay que medir (paso 0, página 9).</div>
+  </div>
+
+  <div class="foot"><span>HARNESS · PLAN DEL REDISEÑO</span><span>04 / 11</span></div>
+</section>
+
+<!-- 5 · FLUJO NUEVO -->
+<section class="page">
+  <div class="head">
+    <div class="eyebrow">04 · El flujo nuevo</div>
+    <h2>La vida de un bounty.</h2>
+    <p class="lede">Cuatro pasos y dos finales posibles. Nadie necesita permiso para participar en ninguno.</p>
+  </div>
+
+  <div class="fig">
+    <svg viewBox="0 0 700 366">
+      <rect class="box" x="0" y="20" width="158" height="104" rx="7"/>
+      <text class="k" x="12" y="40">1 · COMPRADOR</text><text class="t" x="12" y="60">Abre el bounty</text>
+      <text class="s" x="12" y="78">Bloquea el dinero y fija</text><text class="s" x="12" y="92">las reglas: base, tests,</text><text class="s" x="12" y="106">imagen, máscara, ventana</text>
+      <rect class="box" x="180" y="20" width="158" height="104" rx="7"/>
+      <text class="k" x="192" y="40">2 · AUTOR</text><text class="t" x="192" y="60">Envía el candidato</text>
+      <text class="s" x="192" y="78">Firma él mismo: el digest</text><text class="s" x="192" y="92">y, si aplica, la dirección</text><text class="s" x="192" y="106">del programa candidato</text>
+      <rect class="box" x="360" y="20" width="158" height="104" rx="7"/>
+      <text class="k" x="372" y="40">3 · RUNNER</text><text class="t" x="372" y="60">Publica el veredicto</text>
+      <text class="s" x="372" y="78">Máscara de gates más una</text><text class="s" x="372" y="92">fianza en SOL que pierde</text><text class="s" x="372" y="106">si el veredicto es falso</text>
+      <rect class="wbox" x="540" y="20" width="160" height="104" rx="7"/>
+      <text class="k" x="552" y="40" style="fill:#b7791f">4 · VENTANA</text><text class="t" x="552" y="60">Cualquiera re-ejecuta</text>
+      <text class="s" x="552" y="78">Los gates son deterministas:</text><text class="s" x="552" y="92">mismo candidato y misma</text><text class="s" x="552" y="106">imagen, mismo resultado</text>
+      <path class="ln" d="M158,72 L178,72" marker-end="url(#a)"/><path class="ln" d="M338,72 L358,72" marker-end="url(#a)"/><path class="ln" d="M518,72 L538,72" marker-end="url(#a)"/>
+
+      <path class="lg" d="M580,124 L580,160 L190,160 L190,196" marker-end="url(#ag)"/>
+      <text class="m" x="200" y="153" style="fill:#1f9d6b">la ventana se cierra sin disputa ganada</text>
+      <path class="lr" d="M660,124 L660,180 L530,180 L530,196" marker-end="url(#ar)"/>
+      <text class="m" x="538" y="174" style="fill:#c0392b">alguien disputa</text>
+
+      <rect class="gbox" x="0" y="198" width="335" height="116" rx="8"/>
+      <text class="k" x="16" y="220" style="fill:#1f9d6b">FINAL A · SE PAGA</text>
+      <text class="t" x="16" y="242" style="font-size:15px">El autor cobra el bounty</text>
+      <text class="s" x="16" y="262">El runner recupera su fianza.</text>
+      <text class="s" x="16" y="277">El veredicto queda como definitivo y cualquiera puede</text>
+      <text class="s" x="16" y="292">consultarlo por el digest del candidato.</text>
+
+      <rect class="rbox" x="365" y="198" width="335" height="116" rx="8"/>
+      <text class="k" x="381" y="220" style="fill:#c0392b">FINAL B · VEREDICTO FALSO</text>
+      <text class="t" x="381" y="242" style="font-size:15px">El runner pierde la fianza</text>
+      <text class="s" x="381" y="262">La fianza pasa a quien probó el fallo.</text>
+      <text class="s" x="381" y="277">El candidato queda marcado como roto y no puede cobrar.</text>
+      <text class="s" x="381" y="292">El bounty sigue abierto para otro candidato.</text>
+
+      <text class="s" x="0" y="340">Si vence el plazo del bounty sin ningún candidato válido, el comprador recupera su dinero (como hoy).</text>
+      <text class="s" x="0" y="356">Tras el final B, el flujo vuelve al paso 2 con un candidato nuevo.</text>
+    </svg>
+  </div>
+
+  <div class="sect">Las tres capas: quién decide una disputa</div>
+  <table>
+    <tr><th style="width:27%">Capa</th><th style="width:27%">Para qué código</th><th style="width:22%">Quién decide</th><th>Estado</th></tr>
+    <tr><td>1 · Contraejemplo verificado en la cadena</td><td>Funciones puras de control, en Rust</td><td>El programa, solo</td><td>Es lo que construimos primero y lo que nos diferencia</td></tr>
+    <tr><td>2 · Veredicto con fianza y jurado de re-ejecutores</td><td>Cualquier tarea de Python con los cinco gates</td><td>Un quórum (por ejemplo 2 de 3) cuya decisión cualquiera puede repetir</td><td>Segunda parte. Cubre lo que la capa 1 no puede ejecutar</td></tr>
+    <tr><td>3 · Prueba de ejecución (zkVM o TEE)</td><td>Candidatos en Rust</td><td>Un verificador en la cadena</td><td>Hoja de ruta. No está en este plan</td></tr>
+  </table>
+
+  <div class="note"><b>Dónde sigue habiendo que fiarse:</b> en la capa 1, un candidato roto solo cobra si nadie lo re-ejecuta durante la ventana. En la capa 2 hay que fiarse de la mayoría del jurado. Lo decimos así en el pitch.</div>
+
+  <div class="foot"><span>HARNESS · PLAN DEL REDISEÑO</span><span>05 / 11</span></div>
+</section>
+
+<!-- 6 · QUÉ CAMBIA -->
+<section class="page">
+  <div class="head">
+    <div class="eyebrow">05 · Qué cambia</div>
+    <h2>Del programa de hoy al nuevo.</h2>
+    <p class="lede">Los nombres son provisionales. Se fijan en el primer PR, que solo define el contrato entre las piezas.</p>
+  </div>
+
+  <div class="sect" style="margin-top:0">Cuentas</div>
+  <table>
+    <tr><th style="width:19%">Cuenta</th><th style="width:11%"></th><th style="width:33%">Hoy</th><th>Después</th></tr>
+    <tr><td class="mono">Policy</td><td><span class="pill chg">cambia</span></td><td>Lista de runners y revisores autorizados, máscara exigida</td><td>La lista de runners deja de ser obligatoria. Guarda la fianza mínima, la duración de la ventana y, para la capa 2, el jurado</td></tr>
+    <tr><td class="mono">Bounty</td><td><span class="pill chg">cambia</span></td><td>Política, base, importe y plazo</td><td>Añade las reglas comprometidas: digest de los tests ocultos, digest de la imagen de gates, máscara exigida y qué propiedad aplica</td></tr>
+    <tr><td class="mono">Submission</td><td><span class="pill new">nueva</span></td><td>No existe. El autor es un campo que rellena el runner</td><td>La crea y firma el autor. Guarda el digest del candidato y la dirección del programa candidato</td></tr>
+    <tr><td class="mono">Verdict</td><td><span class="pill chg">sustituye</span></td><td><span class="mono">Attestation</span>: digest, máscara, autor, estado de aprobación</td><td>Runner, máscara, fianza, hora de publicación y estado: abierto, definitivo o anulado</td></tr>
+  </table>
+
+  <div class="grid3" style="margin-top:8mm">
+    <div>
+      <div class="sect" style="margin-top:0">Se conserva</div>
+      <ul class="clean ok">
+        <li>Los cinco gates de Python, sin tocar <code>src/</code></li>
+        <li>Digests y paquete de evidencia</li>
+        <li>Escenas de LiteSVM como forma de probar</li>
+        <li>La tarea <code>speed-limiter</code></li>
+      </ul>
+    </div>
+    <div>
+      <div class="sect" style="margin-top:0">Se transforma</div>
+      <ul class="clean no">
+        <li>La atestación pasa a ser un veredicto con fianza</li>
+        <li>El bounty incorpora las reglas</li>
+        <li>El candidato de robótica se porta a Rust</li>
+        <li>El deck: el caso central es la disputa</li>
+      </ul>
+    </div>
+    <div>
+      <div class="sect" style="margin-top:0">Se tira</div>
+      <ul class="clean out">
+        <li>La lista cerrada de runners como fuente de verdad</li>
+        <li>El autor declarado por el runner</li>
+        <li>«Cobra el primer aprobado»</li>
+        <li>Parte de las 29 pruebas actuales, que se reescriben</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="foot"><span>HARNESS · PLAN DEL REDISEÑO</span><span>06 / 11</span></div>
+</section>
+
+<section class="page">
+  <div class="head">
+    <div class="eyebrow">05 · Qué cambia (2)</div>
+    <h2>Las instrucciones del programa.</h2>
+    <p class="lede">Tres se mantienen, tres cambian o se sustituyen y cuatro son nuevas. La última columna es lo que hace cada una después del cambio.</p>
+  </div>
+
+  <div class="sect" style="margin-top:0">Instrucciones</div>
+  <table>
+    <tr><th style="width:30%">Instrucción</th><th style="width:11%"></th><th>Qué hace</th></tr>
+    <tr><td class="mono">open_bounty</td><td><span class="pill chg">cambia</span></td><td>Además de bloquear el dinero, registra las reglas. No se pueden modificar después.</td></tr>
+    <tr><td class="mono">submit_candidate</td><td><span class="pill new">nueva</span></td><td>El autor registra y firma su candidato para un bounty.</td></tr>
+    <tr><td class="mono">post_verdict</td><td><span class="pill chg">sustituye a attest</span></td><td>Cualquiera publica la máscara y deposita la fianza. Arranca la ventana.</td></tr>
+    <tr><td class="mono">challenge_counterexample</td><td><span class="pill new">nueva</span></td><td>Capa 1. Recibe una entrada, llama al candidato y evalúa la propiedad. Si se rompe, anula el veredicto y entrega la fianza.</td></tr>
+    <tr><td class="mono">challenge_rerun</td><td><span class="pill new">nueva</span></td><td>Capa 2. Un retador publica un veredicto contrario con su propia fianza.</td></tr>
+    <tr><td class="mono">resolve</td><td><span class="pill new">nueva</span></td><td>Capa 2. El jurado firma cuál de los dos veredictos es correcto; el que pierde entrega su fianza.</td></tr>
+    <tr><td class="mono">finalize_and_pay</td><td><span class="pill chg">sustituye a claim</span></td><td>Con la ventana cerrada y sin disputa ganada: paga al autor y devuelve la fianza.</td></tr>
+    <tr><td class="mono">refund_bounty · verify · init_policy</td><td><span class="pill keep">se mantienen</span></td><td>Devolución al vencer el plazo, consulta por digest y creación de la política.</td></tr>
+    <tr><td class="mono">approve</td><td><span class="pill chg">opcional</span></td><td>Una política puede seguir exigiendo la firma de un revisor humano, pero ya no es la condición de pago.</td></tr>
+  </table>
+
+  <div class="foot"><span>HARNESS · PLAN DEL REDISEÑO</span><span>07 / 11</span></div>
+</section>
+
+<!-- 7 · DEMO -->
+<section class="page">
+  <div class="head">
+    <div class="eyebrow">06 · La demo</div>
+    <h2>Cinco escenas que deben pasar.</h2>
+    <p class="lede">Cada escena es una prueba en LiteSVM contra el programa compilado y, después, una transacción real en devnet. Son también el criterio de «terminado».</p>
+  </div>
+
+  <div class="tl">
+    <div class="wp" style="grid-template-columns:10mm 1fr 34mm"><div class="num">1</div><div><h3>Camino honesto</h3><p>Candidato correcto, veredicto 31 con fianza, nadie disputa, la ventana se cierra.</p><p class="done"><b>Resultado:</b> el autor cobra, el runner recupera la fianza.</p></div><div class="side"><span class="pill ai">se paga</span></div></div>
+    <div class="wp" style="grid-template-columns:10mm 1fr 34mm"><div class="num">2</div><div><h3>El runner miente</h3><p>Candidato <code>planted</code>. Un runner firma 31. Un retador envía <code>(0, -2, 1, 1)</code>; el programa ejecuta el candidato, recibe 1 y la propiedad «nunca se aleja del objetivo» se rompe.</p><p class="done"><b>Resultado:</b> la fianza pasa al retador, el candidato queda anulado, el bounty sigue bloqueado.</p></div><div class="side"><span class="pill del">fianza perdida</span></div></div>
+    <div class="wp" style="grid-template-columns:10mm 1fr 34mm"><div class="num">3</div><div><h3>Disputa falsa</h3><p>Alguien disputa el candidato correcto con una entrada cualquiera. La propiedad se cumple.</p><p class="done"><b>Resultado:</b> la transacción falla y no cambia ningún saldo.</p></div><div class="side"><span class="pill keep">sin efecto</span></div></div>
+    <div class="wp" style="grid-template-columns:10mm 1fr 34mm"><div class="num">4</div><div><h3>Cobro antes de tiempo</h3><p>Se intenta cobrar con la ventana todavía abierta.</p><p class="done"><b>Resultado:</b> rechazado. El dinero no sale hasta que se cierra la ventana.</p></div><div class="side"><span class="pill chg">rechazado</span></div></div>
+    <div class="wp" style="grid-template-columns:10mm 1fr 34mm"><div class="num">5</div><div><h3>Reglas distintas</h3><p>Un runner publica un veredicto calculado con otros tests ocultos u otra imagen de gates.</p><p class="done"><b>Resultado:</b> rechazado: los digests no coinciden con los que fijó el comprador.</p></div><div class="side"><span class="pill chg">rechazado</span></div></div>
+  </div>
+
+  <div class="sect">El recorrido completo de la escena 2</div>
+  <div class="fig">
+    <svg viewBox="0 0 700 150">
+      <rect class="box" x="0" y="14" width="160" height="56" rx="7"/><text class="k" x="10" y="32">FUERA DE LA CADENA</text><text class="t" x="10" y="52">Harness re-ejecuta</text>
+      <rect class="box" x="180" y="14" width="160" height="56" rx="7"/><text class="k" x="190" y="32">GATE 4</text><text class="t" x="190" y="52">Hypothesis falla</text>
+      <rect class="box" x="360" y="14" width="160" height="56" rx="7"/><text class="k" x="370" y="32">NUEVO</text><text class="t" x="370" y="52">Codifica la entrada</text>
+      <rect class="nbox" x="540" y="14" width="160" height="56" rx="7"/><text class="k" x="550" y="32" style="fill:#4be3a4">EN LA CADENA</text><text class="t" x="550" y="52" style="fill:#eef1f5">Disputa verificada</text>
+      <path class="ln" d="M160,42 L178,42" marker-end="url(#a)"/><path class="ln" d="M340,42 L358,42" marker-end="url(#a)"/><path class="ln" d="M520,42 L538,42" marker-end="url(#a)"/>
+      <text class="s" x="0" y="96">El harness de Python ya produce el contraejemplo. Lo único nuevo en ese lado es escribirlo en el formato que entiende</text>
+      <text class="s" x="0" y="111">el programa (cuatro enteros con signo de 64 bits, en orden fijo) y un comando que prepara la transacción de disputa.</text>
+      <text class="s" x="0" y="136" style="fill:#14171c;font-weight:600">Un mismo comando para el retador: re-ejecutar, y si falla, disputar.</text>
+    </svg>
+  </div>
+
+  <div class="foot"><span>HARNESS · PLAN DEL REDISEÑO</span><span>08 / 11</span></div>
+</section>
+
+<!-- 8 · REPARTO -->
+<section class="page">
+  <div class="head">
+    <div class="eyebrow">07 · Reparto del trabajo</div>
+    <h2>Un contrato primero, luego en paralelo.</h2>
+    <p class="lede">Los paquetes no comparten archivos. Lo único que comparten es el contrato del paso 0, por eso va antes y es pequeño.</p>
+  </div>
+
+  <div class="fig">
+    <svg viewBox="0 0 700 176">
+      <rect class="nbox" x="0" y="58" width="128" height="60" rx="7"/><text class="k" x="12" y="78" style="fill:#4be3a4">PASO 0</text><text class="t" x="12" y="98" style="fill:#eef1f5">Contrato</text><text class="s" x="12" y="111" style="fill:#9aa4b2">y medición</text>
+      <rect class="gbox" x="190" y="4" width="170" height="48" rx="7"/><text class="k" x="202" y="22">A · CLAUDE</text><text class="t" x="202" y="40">Escrow con fianza</text>
+      <rect class="box" x="190" y="64" width="170" height="48" rx="7" style="fill:#efe7fa;stroke:#7a4bc4"/><text class="k" x="202" y="82">B · COMPAÑERO + CODEX</text><text class="t" x="202" y="100">Prueba de fallo</text>
+      <rect class="gbox" x="190" y="124" width="170" height="48" rx="7"/><text class="k" x="202" y="142">C · CLAUDE (SUBAGENTE)</text><text class="t" x="202" y="160">Harness en Python</text>
+      <rect class="box" x="422" y="58" width="128" height="60" rx="7" style="fill:#e4ecfb;stroke:#2f5fd0"/><text class="k" x="434" y="78">D · TÚ + CLAUDE</text><text class="t" x="434" y="98">Cliente y devnet</text>
+      <rect class="box" x="592" y="58" width="108" height="60" rx="7"/><text class="k" x="604" y="78">E · TODOS</text><text class="t" x="604" y="98">Deck y vídeo</text>
+      <path class="ln" d="M128,80 L160,80 L160,28 L188,28" marker-end="url(#a)"/><path class="ln" d="M128,88 L188,88" marker-end="url(#a)"/><path class="ln" d="M128,96 L160,96 L160,148 L188,148" marker-end="url(#a)"/>
+      <path class="ln" d="M360,28 L392,28 L392,80 L420,80" marker-end="url(#a)"/><path class="ln" d="M360,88 L420,88" marker-end="url(#a)"/><path class="ln" d="M360,148 L392,148 L392,96 L420,96" marker-end="url(#a)"/>
+      <path class="ln" d="M550,88 L590,88" marker-end="url(#a)"/>
+    </svg>
+  </div>
+
+  <div class="tl" style="margin-top:4.5mm">
+    <div class="wp"><div class="num">0</div><div><h3>Contrato y medición</h3><p>Formato de las cuentas, codificación del contraejemplo, interfaz que expone un candidato (una instrucción, cuatro enteros de entrada, un entero de salida) y la medición del cómputo de una disputa.</p><p class="done"><b>Hecho cuando:</b> hay un documento corto con los formatos y un número medido de unidades de cómputo.</p></div><div class="side"><span class="pill ai">Claude</span></div></div>
+    <div class="wp"><div class="num">A</div><div><h3>Escrow con fianza</h3><p>Reglas en el bounty, <code>submit_candidate</code> firmado por el autor, <code>post_verdict</code> con fianza, ventana y <code>finalize_and_pay</code>. Escenas 1, 4 y 5.</p><p class="done"><b>Hecho cuando:</b> esas tres escenas pasan en LiteSVM.</p></div><div class="side"><span class="pill ai">Claude</span><span class="pill keep">2 PRs</span></div></div>
+    <div class="wp"><div class="num">B</div><div><h3>Prueba de fallo en la cadena</h3><p>La propiedad de <code>speed-limiter</code> en Rust, los candidatos <code>oracle</code> y <code>planted</code> como programas, y <code>challenge_counterexample</code>. Escenas 2 y 3. Es autocontenido y se puede probar sin el paquete A.</p><p class="done"><b>Hecho cuando:</b> la entrada <code>(0,-2,1,1)</code> anula el veredicto del candidato roto y no afecta al correcto.</p></div><div class="side"><span class="pill cdx">Compañero</span><span class="pill keep">2–3 PRs</span></div></div>
+    <div class="wp"><div class="num">C</div><div><h3>Harness en Python</h3><p>Convertir el contraejemplo de Hypothesis al formato del contrato y un comando que re-ejecuta y prepara la disputa. Vive en <code>poc/dev3pack</code>; no toca <code>src/harness</code>.</p><p class="done"><b>Hecho cuando:</b> a partir de la ronda 1 real sale el fichero que consume la disputa.</p></div><div class="side"><span class="pill ai">Claude</span><span class="pill keep">1 PR</span></div></div>
+  </div>
+
+  <div class="foot"><span>HARNESS · PLAN DEL REDISEÑO</span><span>09 / 11</span></div>
+</section>
+
+<section class="page">
+  <div class="head">
+    <div class="eyebrow">07 · Reparto del trabajo (2)</div>
+    <h2>Integración, reglas y primeros pasos.</h2>
+    <p class="lede">Los paquetes D y E dependen de los tres anteriores. Lo que necesita una wallet o un despliegue lo hace una persona.</p>
+  </div>
+
+  <div class="tl">
+    <div class="wp"><div class="num">D</div><div><h3>Cliente y devnet</h3><p>Comandos de bounty, veredicto y disputa en TypeScript. Despliegue y transacciones reales de las cinco escenas.</p><p class="done"><b>Hecho cuando:</b> hay firmas de transacción de las cinco escenas en devnet.</p></div><div class="side"><span class="pill you">Tú</span><span class="pill ai">Claude</span></div></div>
+    <div class="wp"><div class="num">E</div><div><h3>Deck, README y vídeo</h3><p>Rehacer el relato alrededor de la disputa. Al final, cuando cada número salga de una ejecución real.</p></div><div class="side"><span class="pill you">Tú</span><span class="pill ai">Claude</span></div></div>
+  </div>
+
+  <div class="note"><b>Reglas del repositorio que afectan al reparto:</b> cada PR resuelve una cosa y no pasa de 250 líneas; quien revisa es un modelo distinto de quien construye (lo de Codex lo revisa Claude y al revés); nadie hace push a <code>main</code>; las wallets y el despliegue los maneja una persona, no un agente.</div>
+
+  <div class="sect">Qué decimos y qué no decimos</div>
+  <div class="grid2">
+    <div class="card"><div class="k" style="color:var(--acc)">Sí</div><ul class="clean ok" style="margin-top:3mm"><li>Un fallo de seguridad en código de control se prueba en la cadena con una transacción.</li><li>Mentir en un veredicto cuesta una fianza.</li><li>Las reglas quedan fijadas antes de que nadie trabaje.</li></ul></div>
+    <div class="card"><div class="k" style="color:var(--bad)">No</div><ul class="clean out" style="margin-top:3mm"><li>Que la cadena pruebe que un candidato es correcto.</li><li>Que no haga falta fiarse de nadie para código Python general.</li><li>Que esté desplegado o medido: hoy es una propuesta.</li></ul></div>
+  </div>
+
+  <div class="sect">Primeros tres pasos</div>
+  <div class="grid3">
+    <div class="card"><div class="k">1 · Claude</div><h3>PR de contrato</h3><p>Formatos e interfaz del candidato. Sin lógica.</p></div>
+    <div class="card"><div class="k">2 · Claude</div><h3>Medición</h3><p>Una disputa mínima en LiteSVM con el cómputo consumido.</p></div>
+    <div class="card"><div class="k">3 · Compañero</div><h3>Arranque del paquete B</h3><p>Con el contrato fusionado, la propiedad y los dos candidatos en Rust.</p></div>
+  </div>
+
+
+  <div class="foot"><span>HARNESS · PLAN DEL REDISEÑO</span><span>10 / 11</span></div>
+</section>
+
+<!-- 9 · RIESGOS -->
+<section class="page">
+  <div class="head">
+    <div class="eyebrow">08 · Riesgos y preguntas abiertas</div>
+    <h2>Lo que todavía no sabemos.</h2>
+    <p class="lede">Nada de esta página está resuelto. Las dos primeras filas pueden cambiar el diseño, por eso se miden en el paso 0.</p>
+  </div>
+
+  <table>
+    <tr><th style="width:30%">Pregunta</th><th style="width:36%">Por qué importa</th><th>Qué haremos</th></tr>
+    <tr><td>¿Cabe una disputa en el límite de cómputo de una transacción?</td><td>Si llamar al candidato y evaluar la propiedad no cabe, la capa 1 no funciona tal como está descrita.</td><td>Medirlo en el paso 0 con el candidato real. Si no cabe: propiedades más simples o el candidato como código dentro del propio programa.</td></tr>
+    <tr><td>¿Cómo se liga el programa candidato al código fuente?</td><td>La cadena ejecuta un binario. El comprador quiere garantías sobre un árbol de archivos con un digest.</td><td>Para el hackathon, el compromiso es la dirección del programa, que no debe ser actualizable. Una compilación verificable queda como trabajo posterior.</td></tr>
+    <tr><td>¿Qué propiedades se pueden comprobar con una sola entrada?</td><td>Solo las de seguridad: «nunca pasa X». Las de calidad («es la mejor respuesta posible») exigen calcular la respuesta correcta.</td><td>La capa 1 cubre invariantes de seguridad. El resto va por la capa 2. Lo decimos así.</td></tr>
+    <tr><td>¿Cuándo se revelan los tests ocultos?</td><td>Sin ellos, solo puede re-ejecutar quien los tenga, y la disputa de la capa 2 deja de ser abierta.</td><td>El comprador los publica al cerrar el envío de candidatos. El digest comprometido impide cambiarlos.</td></tr>
+    <tr><td>¿Y si nadie vigila durante la ventana?</td><td>Un veredicto falso que nadie disputa se convierte en definitivo.</td><td>La fianza es el incentivo: quien encuentra el fallo se la queda. El comprador es el primer interesado en re-ejecutar.</td></tr>
+    <tr><td>¿Puede el comprador poner tests imposibles?</td><td>Un autor trabajaría sin poder cobrar nunca.</td><td>Sin resolver. Opción: que el bounty incluya el digest de una solución de referencia que pasa.</td></tr>
+    <tr><td>¿Quién forma el jurado de la capa 2?</td><td>Es el punto de confianza que queda en esa capa.</td><td>Lo fija la política al crearse. Su decisión se puede repetir, así que un jurado deshonesto queda en evidencia.</td></tr>
+  </table>
+
+  <div class="foot"><span>HARNESS · PLAN DEL REDISEÑO</span><span>11 / 11</span></div>
+</section>
+
+</body>
+</html>
