@@ -534,9 +534,14 @@ def resolve_executable(executable: str) -> str:
     Shims are never launched directly; if no native ``.exe`` exists,
     :class:`ExecutableResolutionError` is raised.
     """
-    if sys.platform != "win32":
+    # An if/else on sys.platform keeps both branches type-checked on each platform.
+    if sys.platform == "win32":
+        return _resolve_windows_executable(executable)
+    else:
         return executable
 
+
+def _resolve_windows_executable(executable: str) -> str:
     is_bare = _is_bare_executable_name(executable)
     if is_bare:
         found = shutil.which(executable)
@@ -566,7 +571,7 @@ def resolve_executable(executable: str) -> str:
         raise ExecutableResolutionError(
             f"found Windows shim '{resolved_path}' for '{executable}', "
             f"but native binary '{expected}' was not found; "
-            "shims cannot be launched directly — pass "
+            "shims cannot be launched directly; pass "
             "--option executable=<path to opencode.exe> "
             f"(or set {EXECUTABLE_ENV_VAR})"
         )
