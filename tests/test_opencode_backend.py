@@ -1352,3 +1352,41 @@ def test_trajectory_and_warnings_are_written_with_bare_lf(
     warnings_bytes = (out_dir / "warnings.jsonl").read_bytes()
     assert warnings_bytes
     assert b"\r" not in warnings_bytes
+
+
+def test_unterminated_last_line_does_not_glue_the_resumed_turn(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    task = load_task(SAMPLE_TASK_DIR)
+    ws = tmp_path / "ws"
+    out_dir = tmp_path / "out"
+    create_workspace(task, ws)
+    recorded = [
+        line
+        for line in (OPENCODE_FIXTURES / "run.jsonl").read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    _write_scenario(
+        tmp_path,
+        monkeypatch,
+        {
+            "turns": [
+                {"stdout_lines": recorded[:-1], "stdout_tail": recorded[-1]},
+                {"events_file": str(OPENCODE_FIXTURES / "resume.jsonl")},
+            ],
+            "export": {"exit_code": 1, "stderr": "no export\n"},
+        },
+    )
+
+    backend = create(executable=[sys.executable, str(FAKE_OPENCODE)], model="prov/mod")
+    turn1 = backend.start(task, ws, Budget(max_steps=10, max_seconds=10.0), out_dir)
+    turn2 = backend.resume(
+        turn1.session, "again", ws, Budget(max_steps=10, max_seconds=10.0), out_dir
+    )
+
+    assert turn2.trajectory_path is not None
+    lines = turn2.trajectory_path.read_text(encoding="utf-8").split("\n")
+    assert lines[-1] == ""
+    for line in lines[:-1]:
+        json.loads(line)

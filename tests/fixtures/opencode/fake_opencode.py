@@ -158,6 +158,12 @@ def _handle_run(argv: list[str], scenario_path: Path, scenario: dict[str, Any]) 
             sys.stdout.write(str(line) + "\n")
             sys.stdout.flush()
 
+    raw_tail = spec.get("stdout_tail")
+    if isinstance(raw_tail, str) and raw_tail:
+        # Written without a newline, like a process cut off mid-line.
+        sys.stdout.write(raw_tail)
+        sys.stdout.flush()
+
     stderr_text = spec.get("stderr")
     if isinstance(stderr_text, str) and stderr_text:
         sys.stderr.write(stderr_text)

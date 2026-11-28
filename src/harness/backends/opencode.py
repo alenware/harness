@@ -448,12 +448,14 @@ def _normalize_stdout_line(raw_line: bytes) -> str:
     """Decode one stdout line and end it with a bare LF.
 
     opencode on Windows ends its lines with CRLF; written through a text-mode
-    file, that became CR CR LF in ``trajectory.jsonl``.
+    file, that became CR CR LF in ``trajectory.jsonl``. A last line without a
+    newline (a process cut off mid-line) is terminated too, so a resumed turn
+    starts on a new line instead of being glued to it.
     """
     decoded = raw_line.decode("utf-8", errors="replace")
     if decoded.endswith("\n"):
-        return decoded[:-1].rstrip("\r") + "\n"
-    return decoded.rstrip("\r")
+        decoded = decoded[:-1]
+    return decoded.rstrip("\r") + "\n"
 
 
 def _atomic_write_text(path: Path, text: str) -> None:
