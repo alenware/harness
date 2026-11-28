@@ -1318,3 +1318,37 @@ def test_decreasing_session_export_totals_warn_and_keep_higher_recorded_totals(
     assert turn3.usage.input_tokens == 30
     assert turn3.usage.output_tokens == 10
     assert turn3.usage.cost_usd == pytest.approx(0.05)
+
+
+def test_trajectory_and_warnings_are_written_with_bare_lf(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Real opencode on Windows ends lines with CRLF; the trajectory used to get CR CR LF.
+    task = load_task(SAMPLE_TASK_DIR)
+    ws = tmp_path / "ws"
+    out_dir = tmp_path / "out"
+    create_workspace(task, ws)
+    recorded = (OPENCODE_FIXTURES / "run.jsonl").read_text(encoding="utf-8").splitlines()
+    _write_scenario(
+        tmp_path,
+        monkeypatch,
+        {
+            "turns": [{"stdout_lines": [line + "\r" for line in recorded if line.strip()]}],
+            "export": {"exit_code": 1, "stderr": "session database locked\n"},
+        },
+    )
+
+    backend = create(executable=[sys.executable, str(FAKE_OPENCODE)], model="prov/mod")
+    turn = backend.start(task, ws, Budget(max_steps=10, max_seconds=10.0), out_dir)
+
+    assert turn.stop_reason is StopReason.DONE
+    assert turn.trajectory_path is not None
+    data = turn.trajectory_path.read_bytes()
+    assert b"\r" not in data
+    lines = data.decode("utf-8").split("\n")
+    assert lines[-1] == ""
+    assert [json.loads(line)["type"] for line in lines[:-1]]
+    warnings_bytes = (out_dir / "warnings.jsonl").read_bytes()
+    assert warnings_bytes
+    assert b"\r" not in warnings_bytes
