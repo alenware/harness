@@ -14,6 +14,51 @@ check, Hypothesis properties, coverage-guided fuzzing). Two backends solve the
 same tasks under the same gates: a native Python loop and opencode. An eval
 runner measures both. Design: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
+## Dev3pack coordination
+
+For work under `poc/dev3pack/`, start with the
+[Dev3pack redesign brief](poc/dev3pack/plan/BRIEF.md). Read the latest
+claims and decisions in
+[coordination issue #13](https://github.com/alenware/harness/issues/13).
+
+### Ownership
+
+- **Shared interface.** Person A + Claude draft the account layouts, candidate
+  interface, rule format, and counterexample encoding in `poc/dev3pack/plan/`.
+  Both humans agree on interface changes and record the decision in issue #13
+  before either implementation changes.
+- **Off-chain work.** Person A + Claude own the Python preparer, replay tooling,
+  TypeScript client in `poc/dev3pack/program/client/`, and the integration run
+  and demo evidence.
+- **Solana.** Person B + Codex own the program, LiteSVM tests, escrow, and
+  dispute logic. A owns generation of the Rust property and B owns the
+  on-chain consumer. B signs off on technical claims and handles devnet
+  deployment, wallets, and keys by hand.
+
+A + Claude can draft the interface while B + Codex measure a minimal dispute
+in LiteSVM. Link the merged interface PR and the compute result, including the
+transaction budget and resulting design choice, in issue #13 before building
+the dependent pieces.
+
+Use the other model for technical review (Claude reviews Codex and vice versa).
+The GitHub code owner is `@alenware`. An authorized human
+maintainer merges after review and checks.
+
+### Claims, updates, and handoffs
+
+1. Check issue #13 and open PRs before editing. Post a claim using the format
+   below. If claims overlap, agree on one writer with the accountable human
+   before editing shared files.
+2. Use a separate branch and open a focused PR against `hackathon/dev3pack-poc`.
+   Link issue #13 from the PR and put acceptance commands and results in the PR.
+3. Update issue #13 when a PR opens, a blocker or decision comes up, or work is
+   ready for handoff. Link the relevant PR or commit and evidence. Name the
+   next owner and action when handing off.
+
+```text
+Task | accountable human and agent | status | paths | branch or PR | next step | blocker or decision
+```
+
 ## Before you write code
 
 Read, in this order:
