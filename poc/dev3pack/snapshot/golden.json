@@ -1,0 +1,69 @@
+{
+  "version": 1,
+  "description": "Golden vector for the candidate tree digest. Rebuild the tree by writing every entry of 'included' and 'excluded' as a regular file: key = relative POSIX path (UTF-8, NFC), value = file content encoded as UTF-8 with no newline translation. 'excluded' files must not affect the digest. 'digest' is the expected tree digest; 'files' is the expected manifest file list in digest order.",
+  "included": {
+    "README.md": "hello\n",
+    "B.txt": "upper case sorts before lower case\n",
+    "a-b.txt": "dash (0x2d) sorts before slash (0x2f)\n",
+    "a/b.txt": "slash\n",
+    "docs/caf\u00e9.txt": "non-ASCII file name\n",
+    "src/pkg/__init__.py": "",
+    "src/pkg/mod.py": "x = 1\r\ny = 2",
+    "src/pkg/data.pyc.txt": "only names ending in .pyc are excluded\n"
+  },
+  "excluded": {
+    ".git/HEAD": "ref: refs/heads/main\n",
+    "sub/.git": "gitdir: ../.git/modules/sub\n",
+    ".harness/hidden/test_secret.py": "secret\n",
+    "src/pkg/__pycache__/mod.cpython-312.pyc": "bytecode",
+    "src/pkg/stale.pyc": "bytecode",
+    ".venv/lib/site.py": "venv\n",
+    ".hypothesis/examples/db": "x",
+    "nested/.pytest_cache/v/cache": "x",
+    ".mypy_cache/3.12/x.json": "{}",
+    ".ruff_cache/CACHEDIR.TAG": "tag"
+  },
+  "digest": "c16f4a6c69d2fd4e023463e967f24993be296052020716ea5850eb7db81e1059",
+  "files": [
+    {
+      "path": "B.txt",
+      "sha256": "f80a52f23c8f3041c6f43825db1bf613800c03bd1bdac6aff93eacfe59fdcf5d",
+      "size": 35
+    },
+    {
+      "path": "README.md",
+      "sha256": "5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03",
+      "size": 6
+    },
+    {
+      "path": "a-b.txt",
+      "sha256": "8ed281685a78bc19f70e7bbdb00164b7698b04f630f9d4db7e11a8bd9d2381dc",
+      "size": 38
+    },
+    {
+      "path": "a/b.txt",
+      "sha256": "8578a26bad9cf662e6e0cd91540eea63fb2ed5b5b2cebc471364c137b12931e6",
+      "size": 6
+    },
+    {
+      "path": "docs/caf\u00e9.txt",
+      "sha256": "335a20a7c75ebc2ae9d7d43c05aed404768c3083963d6f6431ad0efd76357604",
+      "size": 20
+    },
+    {
+      "path": "src/pkg/__init__.py",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0
+    },
+    {
+      "path": "src/pkg/data.pyc.txt",
+      "sha256": "4ea52b0c9953150b5579cfd0eb3acac09355002516657cbbd95a680182b94e09",
+      "size": 39
+    },
+    {
+      "path": "src/pkg/mod.py",
+      "sha256": "8e8014087c094a207cd63381d36dcf98b2ca3bea9d0c6d9276542bf11d6e5f49",
+      "size": 12
+    }
+  ]
+}
