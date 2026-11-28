@@ -1,0 +1,323 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Harness · Plan de entrega Dev3pack</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+  @page { size: A4; margin: 0; }
+  :root {
+    --ink: #14171c; --ink-2: #4a515c; --ink-3: #7b838f;
+    --paper: #fbfaf7; --card: #ffffff; --line: #e4e1d9;
+    --night: #0e1116; --night-2: #171c24; --night-line: #2a313c;
+    --acc: #1f9d6b; --acc-soft: #e3f4ec; --acc-bright: #4be3a4;
+    --warn: #b7791f; --warn-soft: #fbf1dc;
+    --bad: #c0392b; --bad-soft: #fbe6e2;
+    --you: #2f5fd0; --you-soft: #e4ecfb;
+  }
+  * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  html, body { margin: 0; padding: 0; background: var(--paper); color: var(--ink);
+    font-family: "Inter", "Segoe UI", system-ui, sans-serif; font-size: 10pt; line-height: 1.5; }
+  .page { width: 210mm; height: 297mm; padding: 17mm 18mm 15mm; position: relative;
+    page-break-after: always; overflow: hidden; display: flex; flex-direction: column; }
+  .page:last-child { page-break-after: auto; }
+  h1, h2, h3 { font-family: "Space Grotesk", "Segoe UI", sans-serif; margin: 0; line-height: 1.12; }
+  h2 { font-size: 25pt; font-weight: 700; letter-spacing: -0.02em; }
+  h3 { font-size: 11.5pt; font-weight: 600; }
+  p { margin: 0; }
+  code, .mono { font-family: "JetBrains Mono", Consolas, monospace; font-size: 8.4pt; }
+  code { background: #efede6; padding: 1px 4px; border-radius: 3px; }
+  .eyebrow { font-family: "JetBrains Mono", Consolas, monospace; font-size: 7.8pt; letter-spacing: 0.14em;
+    text-transform: uppercase; color: var(--acc); font-weight: 600; margin-bottom: 5mm; }
+  .lede { font-size: 11.5pt; color: var(--ink-2); max-width: 150mm; margin-top: 4mm; }
+  .head { margin-bottom: 8mm; }
+  .foot { margin-top: auto; padding-top: 5mm; display: flex; justify-content: space-between;
+    font-family: "JetBrains Mono", Consolas, monospace; font-size: 7.2pt; color: var(--ink-3);
+    border-top: 1px solid var(--line); letter-spacing: 0.06em; }
+
+  /* cover */
+  .cover { background: var(--night); color: #eef1f5; padding: 22mm 20mm 18mm; }
+  .cover .eyebrow { color: var(--acc-bright); }
+  .cover h1 { font-size: 66pt; font-weight: 700; letter-spacing: -0.04em; margin-top: 30mm; }
+  .cover .sub { font-family: "Space Grotesk", sans-serif; font-size: 21pt; font-weight: 500; color: #aab3c0; margin-top: 3mm; }
+  .cover .tag { font-size: 12.5pt; color: #c9d0da; max-width: 130mm; margin-top: 12mm; line-height: 1.55; }
+  .pipe { display: flex; align-items: stretch; gap: 0; margin-top: 22mm; }
+  .pipe .node { flex: 1; background: var(--night-2); border: 1px solid var(--night-line); border-radius: 8px; padding: 5mm; }
+  .pipe .node .k { font-family: "JetBrains Mono", monospace; font-size: 7.5pt; color: var(--acc-bright); letter-spacing: 0.12em; text-transform: uppercase; }
+  .pipe .node .t { font-family: "Space Grotesk", sans-serif; font-size: 13pt; font-weight: 600; margin-top: 2mm; }
+  .pipe .node .d { font-size: 8.8pt; color: #9aa4b2; margin-top: 1.5mm; line-height: 1.45; }
+  .pipe .arrow { width: 9mm; display: flex; align-items: center; justify-content: center; color: var(--acc-bright); font-size: 14pt; }
+  .meta { margin-top: auto; display: grid; grid-template-columns: repeat(3, 1fr); gap: 6mm; border-top: 1px solid var(--night-line); padding-top: 7mm; }
+  .meta .k { font-family: "JetBrains Mono", monospace; font-size: 7.2pt; color: #7f8998; letter-spacing: 0.12em; text-transform: uppercase; }
+  .meta .v { font-family: "Space Grotesk", sans-serif; font-size: 12pt; font-weight: 600; margin-top: 1.5mm; }
+  .meta .v small { display: block; font-family: "Inter", sans-serif; font-weight: 400; font-size: 8.6pt; color: #9aa4b2; margin-top: 0.5mm; }
+
+  /* cards */
+  .grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5mm; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 6mm; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 5mm; }
+  .card .k { font-family: "JetBrains Mono", monospace; font-size: 7.4pt; letter-spacing: 0.12em; text-transform: uppercase; color: var(--ink-3); }
+  .card .big { font-family: "Space Grotesk", sans-serif; font-size: 30pt; font-weight: 700; letter-spacing: -0.03em; line-height: 1; margin: 3mm 0 1mm; color: var(--acc); }
+  .card .big small { font-size: 10pt; font-weight: 500; color: var(--ink-2); letter-spacing: 0; }
+  .card p { font-size: 9pt; color: var(--ink-2); margin-top: 2mm; }
+  .sect { font-family: "Space Grotesk", sans-serif; font-size: 12.5pt; font-weight: 600; margin: 8mm 0 3.5mm; }
+  ul.clean { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2.2mm; }
+  ul.clean li { padding-left: 6mm; position: relative; font-size: 9.6pt; }
+  ul.clean li::before { content: ""; position: absolute; left: 0; top: 1.6mm; width: 3mm; height: 3mm; border-radius: 50%; }
+  ul.ok li::before { background: var(--acc); }
+  ul.no li::before { background: transparent; border: 1.5px solid var(--warn); }
+  .scene { border-left: 3px solid var(--line); padding: 1mm 0 1mm 4mm; }
+  .scene.ok { border-color: var(--acc); } .scene.bad { border-color: var(--bad); } .scene.warn { border-color: var(--warn); }
+  .scene .n { font-family: "JetBrains Mono", monospace; font-size: 7.4pt; letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink-3); }
+  .scene p { font-size: 9.2pt; color: var(--ink-2); margin-top: 1mm; }
+  .scene .mono { color: var(--ink); display: block; margin-top: 1.2mm; }
+
+  /* timeline */
+  .tl { display: flex; flex-direction: column; gap: 3.2mm; }
+  .step { display: grid; grid-template-columns: 11mm 1fr 27mm; gap: 4mm; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 4mm 4.5mm; align-items: start; }
+  .step .num { font-family: "Space Grotesk", sans-serif; font-size: 19pt; font-weight: 700; color: var(--acc); line-height: 1; }
+  .step h3 { margin-bottom: 1mm; }
+  .step p { font-size: 9.1pt; color: var(--ink-2); }
+  .step .done { font-size: 8.6pt; color: var(--ink); margin-top: 1.4mm; }
+  .step .done b { color: var(--acc); font-weight: 600; }
+  .step .side { text-align: right; display: flex; flex-direction: column; gap: 1.5mm; align-items: flex-end; }
+  .pill { display: inline-block; font-family: "JetBrains Mono", monospace; font-size: 7.2pt; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; padding: 1mm 2.4mm; border-radius: 20px; }
+  .pill.you { background: var(--you-soft); color: var(--you); }
+  .pill.ai { background: var(--acc-soft); color: var(--acc); }
+  .dur { font-family: "JetBrains Mono", monospace; font-size: 8pt; color: var(--ink-3); }
+  .note { background: var(--warn-soft); border-radius: 8px; padding: 4mm 5mm; font-size: 9.2pt; color: #5d4210; margin-top: 5mm; }
+  .note b { color: #3f2c08; }
+
+  /* script */
+  .bar { display: flex; height: 9mm; border-radius: 6px; overflow: hidden; margin-bottom: 7mm; font-family: "JetBrains Mono", monospace; font-size: 7.2pt; color: #fff; font-weight: 600; }
+  .bar div { display: flex; align-items: center; justify-content: center; }
+  .shot { display: grid; grid-template-columns: 24mm 1fr; gap: 5mm; padding: 4mm 0; border-top: 1px solid var(--line); }
+  .shot:first-of-type { border-top: 0; }
+  .shot .tc { font-family: "JetBrains Mono", monospace; font-size: 9pt; font-weight: 600; color: var(--ink); }
+  .shot .tc small { display: block; font-weight: 400; color: var(--ink-3); font-size: 7.4pt; margin-top: 1mm; }
+  .shot h3 { margin-bottom: 1.2mm; }
+  .shot p { font-size: 9.3pt; color: var(--ink-2); }
+  .shot .say { font-style: italic; color: var(--ink); margin-top: 1.4mm; }
+
+  /* tables */
+  table { width: 100%; border-collapse: collapse; font-size: 9.1pt; }
+  th { text-align: left; font-family: "JetBrains Mono", monospace; font-size: 7.2pt; letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink-3); font-weight: 600; padding: 0 3mm 2mm 0; border-bottom: 1.5px solid var(--ink); }
+  td { padding: 2.6mm 3mm 2.6mm 0; border-bottom: 1px solid var(--line); vertical-align: top; color: var(--ink-2); }
+  td:first-child { color: var(--ink); font-weight: 500; width: 34%; }
+  .dec { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 4mm 4.5mm; }
+  .dec h3 { font-size: 10.5pt; margin-bottom: 1.2mm; }
+  .dec p { font-size: 9pt; color: var(--ink-2); }
+  .dec .rec { margin-top: 1.6mm; color: var(--ink); font-size: 9pt; }
+  .dec .rec b { color: var(--acc); }
+
+  /* checklist */
+  .check { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2.4mm; }
+  .check li { padding-left: 7mm; position: relative; font-size: 9.5pt; }
+  .check li::before { content: ""; position: absolute; left: 0; top: 0.8mm; width: 3.6mm; height: 3.6mm; border: 1.4px solid var(--ink-2); border-radius: 3px; background: #fff; }
+  .hz { border-top: 3px solid var(--acc); padding-top: 3.5mm; }
+  .hz .k { font-family: "JetBrains Mono", monospace; font-size: 7.3pt; letter-spacing: 0.12em; text-transform: uppercase; color: var(--ink-3); }
+  .hz h3 { margin: 1.5mm 0; }
+  .hz p { font-size: 9pt; color: var(--ink-2); }
+</style>
+</head>
+<body>
+
+<!-- 1 · PORTADA -->
+<section class="page cover">
+  <div class="eyebrow">Dev3pack hackathon · plan de entrega</div>
+  <h1>Harness</h1>
+  <div class="sub">Del PoC verificado al envío</div>
+  <p class="tag">Qué queda por hacer, en qué orden, quién lo hace y qué puede fallar antes de que abra la ventana de envío.</p>
+
+  <div class="pipe">
+    <div class="node"><div class="k">Python</div><div class="t">Cinco gates</div><div class="d">Archivos protegidos, tests ocultos, tipos, propiedades y fuzzing juzgan el trabajo del agente.</div></div>
+    <div class="arrow">→</div>
+    <div class="node"><div class="k">Rust</div><div class="t">Revisión</div><div class="d">Reconstruye el diff, aplica reglas deterministas y empaqueta la evidencia.</div></div>
+    <div class="arrow">→</div>
+    <div class="node"><div class="k">Solana</div><div class="t">Atestación</div><div class="d">Registra qué candidato exacto se atestó y se aprobó, por su digest.</div></div>
+  </div>
+
+  <div class="meta">
+    <div><div class="k">Ventana de envío</div><div class="v">Dom 29 nov, 00:00–02:00<small>hora de Nueva York · confirmar el corte exacto en el dashboard</small></div></div>
+    <div><div class="k">Fecha del plan</div><div class="v">Sáb 28 nov 2026<small>queda un día de trabajo</small></div></div>
+    <div><div class="k">Rama</div><div class="v">hackathon/dev3pack-poc<small>nada en commit todavía</small></div></div>
+  </div>
+</section>
+
+<!-- 2 · DÓNDE ESTAMOS -->
+<section class="page">
+  <div class="head">
+    <div class="eyebrow">01 · Dónde estamos</div>
+    <h2>Las tres piezas funcionan en local.<br>Falta ponerlas en devnet.</h2>
+  </div>
+
+  <div class="grid3">
+    <div class="card"><div class="k">Snapshot · Python</div><div class="big">10 <small>tests</small></div><p>Calcula el digest del candidato en cada ronda. Al manipular el árbol, el digest cambia.</p></div>
+    <div class="card"><div class="k">Revisor · Rust</div><div class="big">23 <small>tests</small></div><p>Comandos <code>digest</code>, <code>review</code> y <code>verify</code>, probados sobre el trial real.</p></div>
+    <div class="card"><div class="k">Programa · Solana</div><div class="big">19 <small>tests</small></div><p>Cuatro instrucciones: <code>init_policy</code>, <code>attest</code>, <code>approve</code>, <code>verify</code>. Compilado a <code>.so</code>.</p></div>
+  </div>
+
+  <div class="sect">La demo, en tres escenas (tarea <span class="mono">02-rle-codec</span>)</div>
+  <div class="grid3">
+    <div class="scene bad"><div class="n">Ronda 1 · bloqueada</div><p>Las propiedades fallan con un contraejemplo y el fuzzing no da resultado.</p><span class="mono">62b85106… · data=b'\x00\x01'</span></div>
+    <div class="scene ok"><div class="n">Ronda 2 · aprobable</div><p>Los cinco gates pasan. Se atesta, se aprueba y se verifica.</p><span class="mono">ec728147… · máscara 31</span></div>
+    <div class="scene warn"><div class="n">Árbol manipulado</div><p>Un cambio de un carácter después de aprobar. <code>verify</code> lo rechaza.</p><span class="mono">cb1cf315… · CandidateMismatch</span></div>
+  </div>
+
+  <div class="grid2" style="margin-top: 8mm;">
+    <div>
+      <div class="sect" style="margin-top:0">Comprobado</div>
+      <ul class="clean ok">
+        <li>Los tests de los tres PoC pasan.</li>
+        <li>Python y Rust calculan el mismo digest sobre el mismo árbol.</li>
+        <li>El revisor bloquea la ronda 1 y aprueba la ronda 2 del trial real.</li>
+        <li>El programa rechaza aprobar sin política cumplida, aprobar dos veces y firmantes no autorizados.</li>
+      </ul>
+    </div>
+    <div>
+      <div class="sect" style="margin-top:0">Sin comprobar</div>
+      <ul class="clean no">
+        <li>El programa no está desplegado; su id es un marcador.</li>
+        <li>El cliente TypeScript nunca ha enviado una transacción.</li>
+        <li>La demo completa en Docker se ejecutó una sola vez.</li>
+        <li>No hay vídeo, ni repo público, ni enlace de demo en vivo.</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="foot"><span>HARNESS · PLAN DE ENTREGA</span><span>02 / 06</span></div>
+</section>
+
+<!-- 3 · PLAN DEL SÁBADO -->
+<section class="page">
+  <div class="head">
+    <div class="eyebrow">02 · Plan del sábado</div>
+    <h2>Seis pasos, en este orden.</h2>
+    <p class="lede">Unas cuatro horas de trabajo en total. El objetivo es terminar el paso 6 antes de las 20:00 de Nueva York y dejar la noche como colchón.</p>
+  </div>
+
+  <div class="tl">
+    <div class="step"><div class="num">1</div><div><h3>Desplegar el programa en devnet</h3><p>Crear la wallet, apuntar a devnet, pedir SOL de prueba, <code>anchor keys sync</code>, <code>anchor build</code>, copiar el IDL y <code>anchor deploy</code>. Los comandos están en el README del programa.</p><p class="done"><b>Hecho cuando:</b> el explorador de Solana muestra el programa en devnet.</p></div><div class="side"><span class="pill you">Tú</span><span class="dur">~45 min</span></div></div>
+
+    <div class="step"><div class="num">2</div><div><h3>Enviar las transacciones reales de la demo</h3><p>Con el cliente TypeScript: crear la política, atestar la ronda 1, intentar aprobarla (debe fallar), atestar la ronda 2, aprobarla y verificarla.</p><p class="done"><b>Hecho cuando:</b> tenemos guardadas las firmas de esas transacciones.</p></div><div class="side"><span class="pill you">Tú</span><span class="pill ai">Claude</span><span class="dur">~45 min</span></div></div>
+
+    <div class="step"><div class="num">3</div><div><h3>Corregir las incoherencias de las páginas</h3><p>Ya está: 254 como valor manipulado en todas partes y «tres líneas» en el arreglo de la ronda 2. Falta sustituir los valores ilustrativos por la dirección y las firmas reales.</p><p class="done"><b>Hecho cuando:</b> cada número de las páginas sale de una ejecución real.</p></div><div class="side"><span class="pill ai">Claude</span><span class="dur">~30 min</span></div></div>
+
+    <div class="step"><div class="num">4</div><div><h3>README, commits y repo público</h3><p>README con qué es, cómo instalarlo, la dirección del programa y el enlace a la demo. Commits en la rama del hackathon. Hacer público el repo y compartir la página de demo.</p><p class="done"><b>Hecho cuando:</b> alguien sin contexto puede clonar el repo y seguir el README.</p></div><div class="side"><span class="pill ai">Claude</span><span class="pill you">Tú</span><span class="dur">~45 min</span></div></div>
+
+    <div class="step"><div class="num">5</div><div><h3>Grabar el vídeo</h3><p>Seguir el guion de la página siguiente. Apuntar a 2:45 para tener margen.</p><p class="done"><b>Hecho cuando:</b> el archivo dura menos de 3:00 y está subido con enlace.</p></div><div class="side"><span class="pill you">Tú</span><span class="dur">~60 min</span></div></div>
+
+    <div class="step"><div class="num">6</div><div><h3>Enviar el formulario</h3><p>Repo, dirección del programa, demo y vídeo. Tracks: Best App Overall y Best Agentic App. Desmarcar Best DeFi.</p><p class="done"><b>Hecho cuando:</b> el dashboard muestra el envío como recibido.</p></div><div class="side"><span class="pill you">Tú</span><span class="dur">~20 min</span></div></div>
+  </div>
+
+  <div class="note"><b>Por qué los pasos 1, 5 y 6 son tuyos:</b> usan tu wallet, tu voz y tu cuenta del hackathon. Yo no creo wallets, no despliego ni envío formularios en tu nombre.</div>
+
+  <div class="foot"><span>HARNESS · PLAN DE ENTREGA</span><span>03 / 06</span></div>
+</section>
+
+<!-- 4 · VÍDEO -->
+<section class="page">
+  <div class="head">
+    <div class="eyebrow">03 · Guion del vídeo</div>
+    <h2>Menos de tres minutos.<br>Un segundo más descalifica.</h2>
+  </div>
+
+  <div class="bar">
+    <div style="flex:20;background:#4a515c">0:20</div>
+    <div style="flex:40;background:#c0392b">ronda 1</div>
+    <div style="flex:40;background:#1f9d6b">ronda 2</div>
+    <div style="flex:35;background:#b7791f">manipulado</div>
+    <div style="flex:30;background:#2f5fd0">cierre</div>
+    <div style="flex:15;background:#d9d6cd;color:#4a515c">margen</div>
+  </div>
+
+  <div class="shot"><div class="tc">0:00 – 0:20<small>20 s</small></div><div><h3>El problema</h3><p>Pantalla: la página de pitch, parte superior.</p><p class="say">«Un agente dice que terminó la tarea. ¿Cómo sabe otra persona que el código que aprobaste es el que se va a desplegar?»</p></div></div>
+
+  <div class="shot"><div class="tc">0:20 – 1:00<small>40 s</small></div><div><h3>Ronda 1: bloqueada</h3><p>Pantalla: la terminal con los gates y luego el informe del revisor. Enseñar el contraejemplo <code>data=b'\x00\x01'</code> y el intento de aprobación rechazado en devnet.</p><p class="say">«Los tests pasan, pero las propiedades encuentran un caso que rompe el códec. El programa no deja aprobarlo.»</p></div></div>
+
+  <div class="shot"><div class="tc">1:00 – 1:40<small>40 s</small></div><div><h3>Ronda 2: aprobada y verificada</h3><p>Pantalla: los cinco gates en verde, la transacción de aprobación en el explorador y <code>verify</code> correcto.</p><p class="say">«El agente recibe el fallo, lo corrige y ahora los cinco gates pasan. La aprobación queda registrada con el digest exacto del código.»</p></div></div>
+
+  <div class="shot"><div class="tc">1:40 – 2:15<small>35 s</small></div><div><h3>Alguien cambia un carácter</h3><p>Pantalla: el diff de <code>255</code> a <code>254</code> y la salida <code>CandidateMismatch</code>.</p><p class="say">«Después de aprobar, alguien toca un solo carácter. El digest ya no coincide y la verificación falla.»</p></div></div>
+
+  <div class="shot"><div class="tc">2:15 – 2:45<small>30 s</small></div><div><h3>Por qué en cadena y a dónde va</h3><p>Pantalla: el diagrama Python → Rust → Solana y la dirección del programa.</p><p class="say">«Cuando quien escribe, quien revisa y quien despliega no se fían entre sí, hace falta un registro que ninguno controle. Eso es Harness.»</p></div></div>
+
+  <div class="note" style="margin-top:auto"><b>Antes de grabar:</b> ten abiertas las pestañas en orden, la terminal con letra grande y las transacciones ya enviadas. Graba la pantalla una vez y la voz encima; es más fácil ajustar la duración.</div>
+
+  <div class="foot" style="margin-top:5mm"><span>HARNESS · PLAN DE ENTREGA</span><span>04 / 06</span></div>
+</section>
+
+<!-- 5 · RIESGOS Y DECISIONES -->
+<section class="page">
+  <div class="head">
+    <div class="eyebrow">04 · Riesgos y decisiones</div>
+    <h2>Qué puede fallar y qué falta decidir.</h2>
+  </div>
+
+  <table>
+    <tr><th>Riesgo</th><th>Qué hacer</th></tr>
+    <tr><td>El airdrop de devnet no da SOL</td><td>Tiene límite de peticiones. Usar el faucet web de Solana o repetir más tarde. Por eso el despliegue es el paso 1.</td></tr>
+    <tr><td>Se borra el volumen <span class="mono">harness-attest-target</span></td><td>Ahí vive la clave del programa. Si se borra antes del primer despliegue, la dirección cambia. No tocarlo.</td></tr>
+    <tr><td>El cliente falla contra devnet</td><td>Nunca ha enviado una transacción. Si falla, se arregla en el paso 2; el vídeo puede mostrar los tests en LiteSVM como respaldo.</td></tr>
+    <tr><td>El vídeo pasa de 3:00</td><td>Apuntar a 2:45 y comprobar la duración del archivo final, no la del editor.</td></tr>
+    <tr><td>La página de demo no es pública</td><td>Los artefactos son privados por defecto. Hay que compartirla desde tu cuenta o alojarla junto al repo.</td></tr>
+    <tr><td>Premios distintos según la fuente</td><td>El panel dice 2.500 / 1.500 / 1.000 USDC y la web «más de 10.000». Preguntarlo si importa; no bloquea el envío.</td></tr>
+  </table>
+
+  <div class="sect">Dos decisiones tomadas, una abierta</div>
+  <div style="display:flex;flex-direction:column;gap:3.2mm">
+    <div class="dec"><h3>Autor y bloqueo de autoaprobación: decidido, hecho</h3><p>La atestación guarda un campo <code>author</code> y <code>approve</code> devuelve <code>SelfApproval</code> si quien revisa es el autor. Es la base del enfoque multiagente.</p><p class="rec"><b>Límite:</b> el autor lo declara el runner y no firma. Pasan 13 tests de reglas y 6 escenas.</p></div>
+    <div class="dec"><h3>Valor manipulado: 254, decidido</h3><p>La demo real cambia <code>255</code> por <code>254</code>. Las páginas de pitch y prototipo ya usan ese valor.</p></div>
+    <div class="dec"><h3>¿Qué hacemos con la rama después?</h3><p>Las reglas del repo piden un PR por fase y menos de 250 líneas. Los PoC no caben en eso.</p><p class="rec"><b>Recomendación:</b> entregar desde la rama del hackathon sin fusionar a <code>main</code>, y después partirlo en PRs pequeños: snapshot, revisor, programa.</p></div>
+  </div>
+
+  <div class="foot"><span>HARNESS · PLAN DE ENTREGA</span><span>05 / 06</span></div>
+</section>
+
+<!-- 6 · CHECKLIST Y DESPUÉS -->
+<section class="page">
+  <div class="head">
+    <div class="eyebrow">05 · Entrega y después</div>
+    <h2>Lista de envío.</h2>
+  </div>
+
+  <div class="grid2">
+    <div class="card">
+      <div class="k">Requisitos del hackathon</div>
+      <ul class="check" style="margin-top:4mm">
+        <li>Programa propio en Rust desplegado en devnet</li>
+        <li>Dirección del programa en el README</li>
+        <li>Repo de GitHub público con instrucciones de instalación</li>
+        <li>Enlace a una demo en vivo</li>
+        <li>Vídeo de menos de 3 minutos</li>
+        <li>Al menos una función añadida durante el hackathon</li>
+      </ul>
+    </div>
+    <div class="card">
+      <div class="k">Antes de pulsar enviar</div>
+      <ul class="check" style="margin-top:4mm">
+        <li>El enlace del repo abre en una ventana sin sesión</li>
+        <li>El enlace de la demo abre en una ventana sin sesión</li>
+        <li>La dirección del README coincide con la del explorador</li>
+        <li>El vídeo se reproduce y dura menos de 3:00</li>
+        <li>Tracks: App Overall y Agentic App; DeFi sin marcar</li>
+        <li>Ninguna clave ni wallet en el repo</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="sect" style="margin-top:11mm;font-size:17pt;letter-spacing:-0.01em">A dónde va después.</div>
+  <p style="color:var(--ink-2);max-width:155mm;margin-bottom:6mm">Harness no orquesta agentes: decide si su trabajo se acepta. Eso lo hace útil cuando varias personas, agentes o empresas trabajan sobre el mismo código sin fiarse unas de otras.</p>
+
+  <div class="grid3">
+    <div class="hz"><div class="k">Primero</div><h3>Capa de aceptación para equipos</h3><p>Identidad por autor, quien aprueba no puede ser quien escribe, políticas distintas por zona del código e historial por agente, modelo y proveedor.</p></div>
+    <div class="hz"><div class="k">Después</div><h3>Pago contra verificación</h3><p>El dinero queda retenido y se libera cuando el candidato atestado pasa la política. Sirve para contratistas y agentes externos.</p></div>
+    <div class="hz"><div class="k">Más adelante</div><h3>Despliegues con atestación</h3><p>Un programa de Solana solo se actualiza si el nuevo binario corresponde a un candidato aprobado.</p></div>
+  </div>
+
+  <div class="note" style="margin-top:9mm;background:var(--acc-soft);color:#14543a"><b style="color:#0d3d29">Pendiente en el propio Harness:</b> las fases 7 y 8 del plan original no están empezadas. Los PoC no tocan <code style="background:#cfeadd">src/</code>; integrarlos de verdad es trabajo posterior al hackathon.</div>
+
+  <div class="foot"><span>HARNESS · PLAN DE ENTREGA</span><span>06 / 06</span></div>
+</section>
+
+</body>
+</html>

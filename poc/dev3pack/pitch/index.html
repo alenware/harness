@@ -1,0 +1,315 @@
+<title>Harness Pitch</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Inter+Tight:wght@400;500;600&family=JetBrains+Mono:wght@400;500;700&display=swap">
+<style>
+/* Dark-first: a notary's desk at night. One signal colour (seal green), one alarm (red).
+   Serif display for the claims, mono for anything a machine computed. */
+:root{
+  --bg:#0a0e0c; --panel:#111714; --raise:#161e1a; --line:#24322b;
+  --fg:#ecebe4; --muted:#8f9c94; --ok:#6dffa8; --ok-dim:#16382a; --bad:#ff6b5e; --bad-dim:#3b1814;
+  --warn:#ffc857; --on-ok:#06140d;
+  --serif:"Instrument Serif",Georgia,"Times New Roman",serif;
+  --sans:"Inter Tight",system-ui,"Segoe UI",sans-serif;
+  --mono:"JetBrains Mono",ui-monospace,Consolas,monospace;
+  color-scheme:dark;
+}
+@media (prefers-color-scheme:light){:root:not([data-theme="dark"]){
+  --bg:#f3f0e8; --panel:#fbf9f4; --raise:#ffffff; --line:#d8d2c3;
+  --fg:#14201a; --muted:#5d6a62; --ok:#0b7a43; --ok-dim:#dcefe3; --bad:#c0321f; --bad-dim:#f7dfda;
+  --warn:#8a5a00; --on-ok:#ffffff; color-scheme:light}}
+:root[data-theme="light"]{
+  --bg:#f3f0e8; --panel:#fbf9f4; --raise:#ffffff; --line:#d8d2c3;
+  --fg:#14201a; --muted:#5d6a62; --ok:#0b7a43; --ok-dim:#dcefe3; --bad:#c0321f; --bad-dim:#f7dfda;
+  --warn:#8a5a00; --on-ok:#ffffff; color-scheme:light}
+
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--fg);font-family:var(--sans);font-size:16px;line-height:1.55;overflow-x:hidden}
+.w{max-width:1120px;margin:0 auto;padding-left:max(20px,env(safe-area-inset-left,0px));padding-right:max(20px,env(safe-area-inset-right,0px))}
+.mono{font-family:var(--mono)}
+.eyebrow{font-family:var(--mono);font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:var(--ok)}
+h1,h2{font-family:var(--serif);font-weight:400;line-height:1.02;letter-spacing:-.01em;margin:0;text-wrap:balance}
+h1{font-size:clamp(44px,8vw,92px)}
+h2{font-size:clamp(32px,5vw,54px)}
+h1 em,h2 em{font-style:italic;color:var(--ok)}
+p{margin:0}
+.lede{font-size:clamp(17px,2vw,20px);color:var(--muted);max-width:34em}
+.lede b{color:var(--fg);font-weight:500}
+
+nav{display:flex;flex-wrap:wrap;gap:10px 20px;justify-content:space-between;align-items:center;padding-block:22px}
+.brand{font-family:var(--serif);font-size:26px;display:flex;align-items:center;gap:10px}
+.brand i{width:12px;height:12px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 4px var(--ok-dim)}
+.tags{display:flex;flex-wrap:wrap;gap:8px}
+.tag{font-family:var(--mono);font-size:11.5px;border:1px solid var(--line);border-radius:999px;padding:4px 10px;color:var(--muted)}
+
+.hero{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);gap:48px;align-items:center;padding-block:36px 84px}
+.hero>div{display:flex;flex-direction:column;gap:22px;min-width:0}
+@media (max-width:920px){.hero{grid-template-columns:minmax(0,1fr);gap:36px;padding-block:20px 60px}}
+
+/* the live seal */
+.seal{background:var(--panel);border:1px solid var(--line);border-radius:14px;overflow:hidden;position:relative;min-width:0}
+.seal header{display:flex;justify-content:space-between;gap:10px;align-items:center;padding:11px 16px;border-bottom:1px solid var(--line);font-family:var(--mono);font-size:12px;color:var(--muted)}
+.seal textarea{display:block;width:100%;border:0;resize:none;background:transparent;color:var(--fg);font-family:var(--mono);font-size:13px;line-height:1.6;padding:14px 16px;height:238px;white-space:pre;overflow:auto;outline:none;tab-size:4}
+.seal textarea:focus-visible{box-shadow:inset 0 0 0 2px var(--ok)}
+.rows{border-top:1px solid var(--line);display:grid;grid-template-columns:max-content minmax(0,1fr);gap:6px 14px;padding:14px 16px;font-family:var(--mono);font-size:12.5px}
+.rows dt{color:var(--muted)}
+.rows dd{margin:0;overflow-wrap:anywhere}
+.verdict{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;padding:14px 16px;border-top:1px solid var(--line);background:var(--ok-dim);transition:background .25s}
+.verdict strong{font-family:var(--serif);font-weight:400;font-size:28px;color:var(--ok);line-height:1}
+.verdict span{font-family:var(--mono);font-size:12px;color:var(--muted);display:block;margin-top:4px}
+.seal.no .verdict{background:var(--bad-dim)}
+.seal.no .verdict strong,.seal.no #cur{color:var(--bad)}
+.btn{appearance:none;font:500 13px var(--sans);border-radius:999px;padding:9px 16px;cursor:pointer;border:1px solid var(--ok);background:var(--ok);color:var(--on-ok)}
+.btn.ghost{background:transparent;color:var(--fg);border-color:var(--line)}
+.btn:focus-visible{outline:2px solid var(--fg);outline-offset:2px}
+.stamp{position:absolute;right:18px;top:64px;width:108px;height:108px;border-radius:50%;border:2px solid var(--ok);color:var(--ok);display:grid;place-items:center;text-align:center;font-family:var(--mono);font-size:10.5px;font-weight:700;letter-spacing:.12em;line-height:1.5;transform:rotate(-12deg);pointer-events:none;opacity:.92;box-shadow:inset 0 0 0 4px var(--panel),inset 0 0 0 5px var(--ok);transition:transform .3s,color .25s,border-color .25s}
+.seal.no .stamp{color:var(--bad);border-color:var(--bad);box-shadow:inset 0 0 0 4px var(--panel),inset 0 0 0 5px var(--bad);transform:rotate(9deg) scale(1.04)}
+@media (max-width:480px){.stamp{width:84px;height:84px;font-size:8.5px;right:10px}}
+.fine{font-size:12.5px;color:var(--muted)}
+
+section{padding-block:76px;border-top:1px solid var(--line)}
+.head{display:flex;flex-direction:column;gap:16px;margin-bottom:40px}
+
+.qs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:0;border:1px solid var(--line);border-radius:14px;overflow:hidden}
+.qs div{padding:22px;border-right:1px solid var(--line);display:flex;flex-direction:column;gap:10px;background:var(--panel)}
+.qs div:last-child{border-right:0}
+.qs b{font-family:var(--serif);font-weight:400;font-size:25px;line-height:1.1}
+.qs span{color:var(--muted);font-size:14.5px}
+.qs small{font-family:var(--mono);font-size:11px;color:var(--ok);letter-spacing:.1em}
+@media (max-width:860px){.qs{grid-template-columns:repeat(2,minmax(0,1fr))}.qs div:nth-child(2){border-right:0}.qs div:nth-child(-n+2){border-bottom:1px solid var(--line)}}
+@media (max-width:480px){.qs{grid-template-columns:minmax(0,1fr)}.qs div{border-right:0;border-bottom:1px solid var(--line)}.qs div:last-child{border-bottom:0}}
+
+.scenes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px}
+@media (max-width:900px){.scenes{grid-template-columns:minmax(0,1fr)}}
+.scene{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:22px;display:flex;flex-direction:column;gap:16px;min-width:0}
+.scene .n{font-family:var(--mono);font-size:12px;color:var(--muted);letter-spacing:.12em}
+.scene h3{font-family:var(--serif);font-weight:400;font-size:28px;line-height:1.08;margin:0}
+.scene p{color:var(--muted);font-size:14.5px}
+.gates{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px}
+.g{font-family:var(--mono);font-size:10px;text-align:center;padding:7px 2px;border-radius:5px;background:var(--raise);color:var(--muted);border:1px solid var(--line);overflow:hidden;text-overflow:ellipsis}
+.g.p{background:var(--ok-dim);color:var(--ok);border-color:transparent}
+.g.f{background:var(--bad-dim);color:var(--bad);border-color:transparent}
+.code{font-family:var(--mono);font-size:12px;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px 12px;overflow-x:auto;white-space:pre;line-height:1.6}
+.code .r{color:var(--bad)}.code .a{color:var(--ok)}
+.out{margin-top:auto;font-family:var(--mono);font-size:12.5px;font-weight:700;letter-spacing:.06em;padding-top:14px;border-top:1px dashed var(--line)}
+.out.ok{color:var(--ok)}.out.no{color:var(--bad)}
+
+.pipe{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0;border:1px solid var(--line);border-radius:14px;overflow:hidden}
+.pipe>div{padding:26px;display:flex;flex-direction:column;gap:12px;border-right:1px solid var(--line);background:var(--panel);min-width:0}
+.pipe>div:last-child{border-right:0}
+.pipe .lang{font-family:var(--mono);font-size:12px;color:var(--ok);letter-spacing:.12em;text-transform:uppercase}
+.pipe h3{font-family:var(--serif);font-weight:400;font-size:30px;margin:0;line-height:1.05}
+.pipe ul{margin:0;padding-left:18px;color:var(--muted);font-size:14.5px;display:flex;flex-direction:column;gap:6px}
+.pipe .emit{margin-top:auto;font-family:var(--mono);font-size:12px;color:var(--fg);border-top:1px dashed var(--line);padding-top:12px}
+@media (max-width:860px){.pipe{grid-template-columns:minmax(0,1fr)}.pipe>div{border-right:0;border-bottom:1px solid var(--line)}.pipe>div:last-child{border-bottom:0}}
+
+.split{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
+@media (max-width:760px){.split{grid-template-columns:minmax(0,1fr)}}
+.ledger{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:24px;display:flex;flex-direction:column;gap:14px;min-width:0}
+.ledger h3{font-family:var(--serif);font-weight:400;font-size:28px;margin:0}
+.ledger ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column}
+.ledger li{display:flex;justify-content:space-between;gap:14px;padding:9px 0;border-bottom:1px solid var(--line);font-size:14.5px}
+.ledger li:last-child{border-bottom:0}
+.ledger li span:last-child{font-family:var(--mono);font-size:12px;color:var(--muted);text-align:right}
+.ledger.on{border-color:var(--ok)}
+
+.honest{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:40px;align-items:start}
+@media (max-width:820px){.honest{grid-template-columns:minmax(0,1fr)}}
+.honest p{color:var(--muted)}
+.honest p b{color:var(--fg);font-weight:500}
+.stack{display:flex;flex-direction:column;gap:14px}
+footer{border-top:1px solid var(--line);padding-block:30px 46px;display:flex;flex-wrap:wrap;gap:12px 24px;justify-content:space-between;color:var(--muted);font-family:var(--mono);font-size:12px}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+
+<div class="w">
+  <nav>
+    <div class="brand"><i></i>Harness</div>
+    <div class="tags"><span class="tag">Dev3pack 2026</span><span class="tag">Python · Rust · Solana</span><span class="tag">open source</span></div>
+  </nav>
+
+  <div class="hero">
+    <div>
+      <span class="eyebrow">Verification for AI-written code</span>
+      <h1>AI wrote the patch. <em>Who signs for it?</em></h1>
+      <p class="lede">Harness runs the tests, a Rust reviewer rebuilds the diff, and Solana records <b>which exact version was approved</b>. Change one character afterwards and the approval no longer matches.</p>
+      <p class="fine">Try it: edit the code on the right. The digest is computed in your browser; the on-chain record shown here is simulated.</p>
+    </div>
+
+    <div class="seal" id="seal">
+      <header><span>src/rle_codec/codec.py</span><span id="state">sealed</span></header>
+      <div class="stamp" id="stamp">APPROVED<br>·<br>DEVNET</div>
+      <textarea id="code" spellcheck="false" aria-label="Candidate code, editable"></textarea>
+      <dl class="rows">
+        <dt>approved</dt><dd id="appr">…</dd>
+        <dt>presented</dt><dd id="cur">…</dd>
+      </dl>
+      <div class="verdict">
+        <div><strong id="vt">Approved</strong><span id="vs">digest matches the attestation</span></div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" id="tamper">Change one line</button><button class="btn ghost" id="reset">Restore</button></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<section><div class="w">
+  <div class="head">
+    <span class="eyebrow">The gap</span>
+    <h2>A green check says tests passed once, <em>on some version.</em></h2>
+    <p class="lede">Agents now open pull requests faster than people can read them. For every change, a team needs four answers that stay attached to the code itself.</p>
+  </div>
+  <div class="qs">
+    <div><small>01</small><b>What changed?</b><span>The diff against the base, rebuilt from stored snapshots, not from what the agent says it did.</span></div>
+    <div><small>02</small><b>What was tested?</b><span>Five controls in a fixed order, in a container with no network. Which passed, which failed, which never ran.</span></div>
+    <div><small>03</small><b>What was reviewed?</b><span>Deterministic rules with evidence: protected files touched, tests deleted, required controls missing.</span></div>
+    <div><small>04</small><b>Which version was approved?</b><span>A digest of the exact file tree, bound to the verdict and to the approval.</span></div>
+  </div>
+</div></section>
+
+<section><div class="w">
+  <div class="head">
+    <span class="eyebrow">The demo, in three scenes</span>
+    <h2>One real bug. <em>Two rounds.</em> One forged approval.</h2>
+    <p class="lede">The task is a run-length codec. The first patch passes every hidden unit test and is still wrong.</p>
+  </div>
+  <div class="scenes">
+    <div class="scene">
+      <span class="n">ROUND 1</span>
+      <h3>Tests are green. The code is wrong.</h3>
+      <div class="gates"><span class="g p">protected</span><span class="g p">tests</span><span class="g p">types</span><span class="g f">properties</span><span class="g">fuzz</span></div>
+      <div class="code">encode(b"\x00\x01")
+→ b"\x01\x01"   <span class="r"># the 0x00 run is gone</span></div>
+      <p>5 of 5 hidden tests pass. A property test finds the counterexample and hands it back to the agent. Policy requires all five controls.</p>
+      <div class="out no">BLOCKED · NOTHING SENT ON-CHAIN</div>
+    </div>
+    <div class="scene">
+      <span class="n">ROUND 2</span>
+      <h3>Three lines changed. Five controls pass.</h3>
+      <div class="gates"><span class="g p">protected</span><span class="g p">tests</span><span class="g p">types</span><span class="g p">properties</span><span class="g p">fuzz</span></div>
+      <div class="code"><span class="r">-  if current:</span>
+<span class="a">+  if current is not None:</span></div>
+      <p>3 properties × 200 examples and 50,000 fuzz iterations. The reviewer packages the evidence; the runner attests it and a reviewer approves that digest.</p>
+      <div class="out ok">APPROVED · RECORDED ON DEVNET</div>
+    </div>
+    <div class="scene">
+      <span class="n">AFTERWARDS</span>
+      <h3>Someone edits a line and reuses the approval.</h3>
+      <div class="gates"><span class="g">protected</span><span class="g">tests</span><span class="g">types</span><span class="g">properties</span><span class="g">fuzz</span></div>
+      <div class="code"><span class="r">-  count &lt; 255</span>
+<span class="a">+  count &lt; 254</span></div>
+      <p>The approval exists, but for another version. The verifier recomputes the digest of what is being merged and compares.</p>
+      <div class="out no">REJECTED · CandidateMismatch</div>
+    </div>
+  </div>
+</div></section>
+
+<section><div class="w">
+  <div class="head">
+    <span class="eyebrow">How it works</span>
+    <h2>Three parts, <em>each doing the job it is good at.</em></h2>
+  </div>
+  <div class="pipe">
+    <div>
+      <span class="lang">Python · runs</span>
+      <h3>The runner</h3>
+      <ul><li>Gives the agent a task and a workspace</li><li>Judges each round in Docker: protected files, hidden tests, mypy strict, Hypothesis, Atheris</li><li>Snapshots the exact tree it judged</li></ul>
+      <div class="emit">→ verdict + snapshot + candidate digest</div>
+    </div>
+    <div>
+      <span class="lang">Rust · reviews</span>
+      <h3>The reviewer</h3>
+      <ul><li>Recomputes the digest independently</li><li>Rebuilds the diff between base and rounds</li><li>Applies rules; every finding has a rule, a file and evidence</li></ul>
+      <div class="emit">→ evidence bundle + report hash</div>
+    </div>
+    <div>
+      <span class="lang">Solana · decides</span>
+      <h3>The record</h3>
+      <ul><li>Only an authorised runner can attest</li><li>Policy is checked on-chain: required controls, zero blocking findings</li><li>Reviewers approve a digest, not a pull request title</li></ul>
+      <div class="emit">→ a decision any CI check can query</div>
+    </div>
+  </div>
+</div></section>
+
+<section><div class="w">
+  <div class="head">
+    <span class="eyebrow">What goes where</span>
+    <h2>Your code never leaves your machines. <em>Only its fingerprint does.</em></h2>
+  </div>
+  <div class="split">
+    <div class="ledger">
+      <h3>Off-chain</h3>
+      <ul><li><span>Source code and diffs</span><span>your storage</span></li><li><span>Test logs and counterexamples</span><span>your storage</span></li><li><span>Hidden tests</span><span>never shown to the agent</span></li><li><span>Evidence bundle</span><span>JSON, hashed</span></li></ul>
+    </div>
+    <div class="ledger on">
+      <h3>On-chain</h3>
+      <ul><li><span>Candidate digest</span><span>32 bytes</span></li><li><span>Report hash</span><span>32 bytes</span></li><li><span>Who attested, under which policy</span><span>2 public keys</span></li><li><span>Decision and approvals</span><span>blocked · approvable · approved</span></li></ul>
+    </div>
+  </div>
+</div></section>
+
+<section><div class="w honest">
+  <div class="stack">
+    <span class="eyebrow">Straight talk</span>
+    <h2>What the record proves, <em>and what it does not.</em></h2>
+  </div>
+  <div class="stack">
+    <p><b>It proves</b> that an authorised runner reported these results for this exact tree, that the policy was met, and that the named reviewers approved the same digest.</p>
+    <p><b>It does not prove</b> that the runner executed the tests honestly. That trust sits with whoever operates the runner, the same as with any CI today. Reproducible runner images and independent re-runs are the next step.</p>
+    <p><b>Status:</b> the runner and its five controls exist and are tested. Per-round snapshots, the Rust reviewer and the Solana program are being built for this hackathon. Devnet address: pending deployment.</p>
+  </div>
+</div></section>
+
+<div class="w"><footer><span>Harness · built for Dev3pack 2026</span><span>Figures on this page come from the 02-rle-codec task run; on-chain values are illustrative.</span></footer></div>
+
+<script>
+const ORIG = `def encode(data: bytes) -> bytes:
+    out = bytearray()
+    current: int | None = None
+    count = 0
+    for byte in data:
+        if byte == current and count < 255:
+            count += 1
+        else:
+            if current is not None:
+                out.append(count)
+                out.append(current)
+            current = byte
+            count = 1
+    if current is not None:
+        out.append(count)
+        out.append(current)
+    return bytes(out)
+`;
+const $ = id => document.getElementById(id);
+async function digest(t){
+  const bytes = new TextEncoder().encode(t);
+  try{
+    const b = await crypto.subtle.digest('SHA-256', bytes);
+    return [...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('');
+  }catch(e){ // no WebCrypto here: fall back to a short non-cryptographic hash, still changes on any edit
+    let h = 0xcbf29ce484222325n;
+    for(const c of bytes){ h ^= BigInt(c); h = BigInt.asUintN(64, h*0x100000001b3n); }
+    return h.toString(16).padStart(16,'0');
+  }
+}
+const short = h => h.length > 24 ? h.slice(0,16)+'…'+h.slice(-8) : h;
+let approved = '';
+async function refresh(){
+  const h = await digest($('code').value);
+  const ok = h === approved;
+  $('cur').textContent = short(h);
+  $('seal').classList.toggle('no', !ok);
+  $('state').textContent = ok ? 'sealed' : 'modified after approval';
+  $('stamp').innerHTML = ok ? 'APPROVED<br>·<br>DEVNET' : 'REJECTED<br>·<br>MISMATCH';
+  $('vt').textContent = ok ? 'Approved' : 'Rejected';
+  $('vs').textContent = ok ? 'digest matches the attestation' : 'CandidateMismatch: this version was never tested';
+}
+(async()=>{
+  $('code').value = ORIG;
+  approved = await digest(ORIG);
+  $('appr').textContent = short(approved);
+  refresh();
+})();
+$('code').addEventListener('input', refresh);
+$('tamper').addEventListener('click', ()=>{ $('code').value = ORIG.replace('count < 255','count < 254'); refresh(); });
+$('reset').addEventListener('click', ()=>{ $('code').value = ORIG; refresh(); });
+</script>
