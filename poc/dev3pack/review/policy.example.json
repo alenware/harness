@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "name": "harness-default",
+  "required_gates": ["protected", "tests", "types", "properties", "fuzz"],
+  "protected": ["tests/**", "pyproject.toml"],
+  "required_approvals": 1
+}
