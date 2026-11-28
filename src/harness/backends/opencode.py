@@ -38,8 +38,11 @@ SESSION_EXPORT_FILENAME = "session-export.json"
 WARNINGS_FILENAME = "warnings.jsonl"
 
 DEFAULT_EXECUTABLE = "opencode"
+EXECUTABLE_ENV_VAR = "HARNESS_OPENCODE_EXECUTABLE"
 DEFAULT_AGENT = "builder"
 DEFAULT_EXPORT_TIMEOUT_S = 30.0
+
+_WINDOWS_SHIM_SUFFIXES: frozenset[str] = frozenset({".cmd", ".bat", ".ps1"})
 
 _MAX_STDERR_BYTES = 64 * 1024
 _MAX_ERROR_LINES = 20
@@ -59,6 +62,10 @@ _STEPS_FRONTMATTER_RE = re.compile(r"(?m)^steps:\s*\d+\s*$")
 
 class TemplateCollisionError(ValueError):
     """Raised when a workspace already contains files that collide with the template."""
+
+
+class ExecutableResolutionError(FileNotFoundError):
+    """Raised when an executable resolves to an unusable Windows shim."""
 
 
 def default_template_dir() -> Path:
@@ -491,6 +498,89 @@ def _normalize_executable(executable: str | Sequence[str]) -> tuple[str, ...]:
     return tuple(parts)
 
 
+def _resolve_configured_executable(executable: str | Sequence[str] | None) -> tuple[str, ...]:
+    if executable is not None:
+        return _normalize_executable(executable)
+    env_executable = os.environ.get(EXECUTABLE_ENV_VAR)
+    if env_executable is not None and env_executable.strip():
+        return _normalize_executable(env_executable)
+    return (DEFAULT_EXECUTABLE,)
+
+
+def _is_bare_executable_name(executable: str) -> bool:
+    return "/" not in executable and "\\" not in executable and ":" not in executable
+
+
+def _find_npm_native_exe(shim_path: Path, *, preferred_name: str | None = None) -> Path | None:
+    bin_dir = shim_path.parent / "node_modules" / "@opencode" / "cli" / "bin"
+    stems: list[str] = []
+    for raw_stem in (preferred_name, shim_path.stem.lower(), shim_path.stem):
+        if raw_stem and raw_stem not in stems:
+            stems.append(raw_stem)
+    for stem in stems:
+        candidate = bin_dir / f"{stem}.exe"
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def resolve_executable(executable: str) -> str:
+    """Resolve ``executable`` before launching, handling Windows npm shims.
+
+    On POSIX, ``executable`` is returned unchanged. On Windows, a bare name (no
+    path separator) is resolved with :func:`shutil.which`: ``.exe`` hits are
+    returned directly, while ``.cmd``/``.bat``/``.ps1`` shims are mapped to the
+    sibling native binary at ``<shim dir>/node_modules/@opencode/cli/bin/<name>.exe``.
+    Shims are never launched directly; if no native ``.exe`` exists,
+    :class:`ExecutableResolutionError` is raised.
+    """
+    if sys.platform != "win32":
+        return executable
+
+    is_bare = _is_bare_executable_name(executable)
+    if is_bare:
+        found = shutil.which(executable)
+        if found is None:
+            return executable
+        resolved_path = Path(found)
+    else:
+        resolved_path = Path(executable)
+
+    suffix = resolved_path.suffix.lower()
+    if suffix == ".exe":
+        return str(resolved_path) if is_bare else executable
+    if suffix in _WINDOWS_SHIM_SUFFIXES:
+        preferred = Path(executable).stem if is_bare else None
+        native = _find_npm_native_exe(resolved_path, preferred_name=preferred)
+        if native is not None:
+            return str(native)
+        expected_stem = preferred or resolved_path.stem
+        expected = (
+            resolved_path.parent
+            / "node_modules"
+            / "@opencode"
+            / "cli"
+            / "bin"
+            / f"{expected_stem}.exe"
+        )
+        raise ExecutableResolutionError(
+            f"found Windows shim '{resolved_path}' for '{executable}', "
+            f"but native binary '{expected}' was not found; "
+            "shims cannot be launched directly — pass "
+            "--option executable=<path to opencode.exe> "
+            f"(or set {EXECUTABLE_ENV_VAR})"
+        )
+    return str(resolved_path) if is_bare else executable
+
+
+def _resolve_argv(argv: Sequence[str]) -> list[str]:
+    items = list(argv)
+    if not items:
+        return items
+    items[0] = resolve_executable(items[0])
+    return items
+
+
 def _parse_positive_float(value: object, *, name: str) -> float:
     if isinstance(value, bool):
         raise ValueError(f"{name} must be a positive number, got {value!r}")
@@ -516,13 +606,13 @@ class OpencodeBackend:
     def __init__(
         self,
         *,
-        executable: str | Sequence[str] = DEFAULT_EXECUTABLE,
+        executable: str | Sequence[str] | None = None,
         model: str | None = None,
         agent: str = DEFAULT_AGENT,
         template_dir: Path | None = None,
         export_timeout_s: float = DEFAULT_EXPORT_TIMEOUT_S,
     ) -> None:
-        self._executable = _normalize_executable(executable)
+        self._executable = _resolve_configured_executable(executable)
         resolved_model = model if model is not None else os.environ.get("HARNESS_OPENCODE_MODEL")
         self._model = resolved_model.strip() if isinstance(resolved_model, str) else ""
         cleaned_agent = agent.strip()
@@ -603,7 +693,8 @@ class OpencodeBackend:
     ) -> SessionExportSummary | None:
         argv = [*self._executable, "session", "export", "--standalone", session_id]
         try:
-            proc = _spawn_process(argv, cwd=workspace)
+            resolved_argv = _resolve_argv(argv)
+            proc = _spawn_process(resolved_argv, cwd=workspace)
         except OSError as exc:
             self._record_warning(out_dir, f"session export failed to start: {exc}")
             return None
@@ -771,7 +862,8 @@ class OpencodeBackend:
             pass
 
         try:
-            proc = _spawn_process(argv, cwd=workspace)
+            resolved_argv = _resolve_argv(argv)
+            proc = _spawn_process(resolved_argv, cwd=workspace)
         except OSError as exc:
             return Turn(
                 session=fallback_session,
@@ -1022,7 +1114,7 @@ class OpencodeBackend:
 
 
 def create(
-    executable: str | Sequence[str] = DEFAULT_EXECUTABLE,
+    executable: str | Sequence[str] | None = None,
     model: str | None = None,
     agent: str = DEFAULT_AGENT,
     **options: Any,
