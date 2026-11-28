@@ -1,0 +1,8 @@
+[package]
+name = "attest_logic"
+version = "0.1.0"
+edition = "2021"
+description = "Pure decision logic for the harness_attest Solana program"
+license = "MIT"
+
+[dependencies]
