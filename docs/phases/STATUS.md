@@ -12,7 +12,7 @@ true when the PR merges.
 | 3 Property and fuzz gates | merged | Gemini 4 Neon (Antigravity) | GPT gpt-6.2-sol (Codex) | #6 | — |
 | 4 Tasks and trial loop | merged | Gemini 4 Neon (Antigravity) | GPT gpt-6.2-sol (Codex) | #7 | — |
 | 5 Native backend | merged | Gemini 4 Neon (Antigravity) | GPT gpt-6.2-sol (Codex) | #8 | pending (human): real-model run (`uv run harness run tasks/01-truncate-utf8 --backend native --runner docker`) |
-| 6 opencode backend | merged | Gemini 4 Neon (Antigravity) | GPT gpt-6.2-sol (Codex) | #9 | pending (human): real opencode run (`uv run harness run tasks/01-truncate-utf8 --backend opencode --runner docker`); interactive protected-file refusal check in rendered workspace |
+| 6 opencode backend | merged | Gemini 4 Neon (Antigravity) | GPT gpt-6.2-sol (Codex) | #9 | — (done by the human on 2026-11-27: real opencode run `resolved` in 1 round, all 5 gates pass, needed `--option executable=...` on Windows, see #10; interactive edit of `tests/test_public.py` refused) |
 | 7 Eval and report | not started | | | | |
 | 8 Ten tasks, pilot, publication | not started | | | | |
 
@@ -23,6 +23,7 @@ the code does not say.
 
 ### Phase 6
 
+- Windows executable resolution: bare executable names resolve via `shutil.which` to `.exe` or sibling npm `node_modules/@opencode/cli/bin/<name>.exe` (never launching `.cmd`/`.bat`/`.ps1` shims; fails clearly if missing), and `HARNESS_OPENCODE_EXECUTABLE` provides an env fallback overridden by `--option executable=...`.
 - `harness.backends.opencode.create(executable="opencode", model=None, agent="builder", **options)` drives `opencode run --standalone --auto --format json` (`HARNESS_OPENCODE_MODEL` fallback), streams NDJSON to `trajectory.jsonl`, saves `session-export.json` within remaining turn budget (export failures/skips write a warning to `warnings.jsonl` without failing the turn), and kills the process tree on timeout (`TIME_LIMIT`).
 - `harness.opencode_events` parses v2.0.5 streams (`step_start`, `tool_use`, `step_finish`, `text`, `error`, plus `UnknownEvent`/`InvalidJsonEvent`); step limits exit `0` with `CRITICAL - MAXIMUM STEPS REACHED`. Because v2.0.5 omits `step_finish` on final text-only steps, stream-only `Usage` marks unmatched `step_start`s as `known=False`; the backend reads authoritative tokens/cost from `session-export.json` (`known=True`, using per-session deltas on `resume`) and falls back to stream sums only when export fails or lacks fields.
 - `render_opencode_template` renders `opencode.jsonc` (v2 `permissions` list with allows before denies, `external_directory: *` deny, `.harness/**` + template + `task.protected` denies, `mcp.servers.gates.disabled=true`), `.opencode/agents/builder.md`, and `.opencode/plugins/protect.ts` (plain default export without `@opencode/plugin` import, which v2.0.5 silently skips); workspaces with `AGENTS.md`, `opencode.jsonc`, or `.opencode` fail `start` cleanly.
@@ -31,6 +32,8 @@ the code does not say.
 - `harness.mcp_server` exposes stdio MCP tool `run_gates` (interactive only, disabled in trials) via `mcp==2.3.0`; runs `protected` (when `HARNESS_TASK` is set), `types`, and visible `tests/`, and never reads `hidden/`.
 - All CI tests run offline via `sys.executable tests/fixtures/opencode/fake_opencode.py` and in-process `mcp.Client(server)` without opencode, Docker, or bash; `mcp` was added to `pyproject.toml` and `uv.lock`.
 - Docker-marked tests from phases 2 and 3 can fail under heavy concurrent load on Windows and pass when rerun alone (seen twice during phase 6 review); they depend on timing.
+- Manual checks (2026-11-27, opencode v2.0.5 on Windows, `openrouter/deepseek/deepseek-v4.1-flash-1017`): `uv run harness run tasks/01-truncate-utf8 --backend opencode --runner docker` failed with `infra_error` (`[WinError 2]`) because npm installs opencode as `.cmd`/`.ps1` shims (fix: #10); with `--option executable=<npm>\node_modules\@opencode\cli\bin\opencode.exe` it ended `resolved` in 1 round (63.8 s, 23,649 input / 1,237 output tokens, $0.0057, `known=True`, no warnings). In an interactive session in a rendered workspace, an edit of `tests/test_public.py` was refused by `protect.ts` (`Protected file cannot be modified (tests/**)`) and the file stayed unchanged.
+- On Windows the real run wrote `trajectory.jsonl` lines ending in CR CR LF (fix: #11).
 
 ### Phase 5
 
