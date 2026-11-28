@@ -451,12 +451,26 @@ def _format_process_error(exit_code: int, stderr_text: str, stream_errors: Seque
     return f"opencode exited with code {exit_code}"
 
 
+def _normalize_stdout_line(raw_line: bytes) -> str:
+    """Decode one stdout line and end it with a bare LF.
+
+    opencode on Windows ends its lines with CRLF; written through a text-mode
+    file, that became CR CR LF in ``trajectory.jsonl``. A last line without a
+    newline (a process cut off mid-line) is terminated too, so a resumed turn
+    starts on a new line instead of being glued to it.
+    """
+    decoded = raw_line.decode("utf-8", errors="replace")
+    if decoded.endswith("\n"):
+        decoded = decoded[:-1]
+    return decoded.rstrip("\r") + "\n"
+
+
 def _atomic_write_text(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
     tmp_path = Path(tmp_name)
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
             fh.write(text)
             fh.flush()
         tmp_path.replace(path)
@@ -686,7 +700,7 @@ class OpencodeBackend:
             payload["files"] = list(files)
         try:
             out_dir.mkdir(parents=True, exist_ok=True)
-            with (out_dir / WARNINGS_FILENAME).open("a", encoding="utf-8") as fh:
+            with (out_dir / WARNINGS_FILENAME).open("a", encoding="utf-8", newline="\n") as fh:
                 fh.write(json.dumps(payload) + "\n")
         except OSError:
             logger.warning("Failed to persist warning to %s", out_dir / WARNINGS_FILENAME)
@@ -884,7 +898,7 @@ class OpencodeBackend:
 
         mode = "a" if append_trajectory else "w"
         # Ensure trajectory file exists even if the process emits nothing.
-        with trajectory_path.open(mode, encoding="utf-8"):
+        with trajectory_path.open(mode, encoding="utf-8", newline="\n"):
             pass
 
         try:
@@ -908,9 +922,9 @@ class OpencodeBackend:
             if stream is None:
                 return
             try:
-                with trajectory_path.open("a", encoding="utf-8") as fh:
+                with trajectory_path.open("a", encoding="utf-8", newline="\n") as fh:
                     for raw_line in iter(stream.readline, b""):
-                        decoded = raw_line.decode("utf-8", errors="replace")
+                        decoded = _normalize_stdout_line(raw_line)
                         turn_lines.append(decoded)
                         try:
                             fh.write(decoded)
