@@ -1,0 +1,21 @@
+<section id="round2" data-transition="push">
+  <p class="label">Demo · scene 2 of 3</p>
+  <h2>Round 2: three lines later, all five pass.</h2>
+  <div class="row">
+    <div class="col bubble">
+      <p class="label">The fix, in codec.py</p>
+      <p class="code minus gap-top-sm">if current:</p>
+      <p class="code">if current is not None:</p>
+      <p class="small gap-top-sm">A zero byte is falsy in Python, so the old check skipped it.</p>
+    </div>
+    <div class="col stack">
+      <div class="row center" style="gap:16px"><p class="pill pill-sky">Passed</p><p>All five gates, mask <b>31</b></p></div>
+      <div class="row center" style="gap:16px"><p class="pill pill-sky">Clean</p><p><b>0</b> blocking findings</p></div>
+      <p class="lead">Approvable, then a reviewer signs.</p>
+      <h3>Status: Approved</h3>
+    </div>
+  </div>
+  <p class="hash muted gap-top">Candidate ec7281473c667bd6fc785bb7002bdbb94a7c94b94cef3a524938a57eca7ba9b0</p>
+  <div class="foot"><p>Harness</p><p>Demo on an RLE codec task</p></div>
+  <aside>Scene two. The agent reads the counterexample and changes three lines in one file: the check “if current” becomes “if current is not None”, because a zero byte is falsy. Now all five gates pass, the mask is 31, and there are no blocking findings. The record becomes Approvable. A listed reviewer signs, it becomes Approved, and verify passes for this digest.</aside>
+</section>

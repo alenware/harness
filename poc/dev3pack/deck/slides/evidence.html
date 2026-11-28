@@ -1,0 +1,27 @@
+<section id="evidence" data-transition="fade">
+  <p class="label">Step 2 · Package</p>
+  <h2>The reviewer is a program, not a prompt.</h2>
+  <div class="row">
+    <div class="col">
+      <ul class="list">
+        <li>Rebuilds the diff from the base tree to the candidate.</li>
+        <li>Applies the same rules on every run.</li>
+        <li>Writes one evidence file and its SHA-256.</li>
+        <li>Computes one digest for the exact candidate tree.</li>
+      </ul>
+      <p class="warm gap-top">Same input, same verdict.</p>
+    </div>
+    <div class="col bubble">
+      <p class="label">Evidence from the demo, round 2</p>
+      <table class="gap-top-sm">
+        <tr><td>candidate_digest</td><td style="text-align:right"><b>ec728147…7ba9b0</b></td></tr>
+        <tr><td>base_digest</td><td style="text-align:right"><b>a43c4a6e…3599</b></td></tr>
+        <tr><td>gates_passed_mask</td><td style="text-align:right"><b>31</b></td></tr>
+        <tr><td>blocking_findings</td><td style="text-align:right"><b>0</b></td></tr>
+      </table>
+      <p class="small muted gap-top-sm">Code, logs and the evidence file stay off-chain.</p>
+    </div>
+  </div>
+  <div class="foot"><p>Harness</p><p>How it works</p></div>
+  <aside>The second step is written in Rust and has no model in it. It rebuilds the diff between the base and the candidate, applies fixed rules, and writes an evidence file with the candidate digest, the base digest, the gate mask and the number of blocking findings. The values on the right are the real ones from round 2 of the demo.</aside>
+</section>

@@ -1,0 +1,25 @@
+<section id="tamper" data-transition="push">
+  <p class="label">Demo · scene 3 of 3</p>
+  <h2>Change one line after approval and the proof is gone.</h2>
+  <div class="row">
+    <div class="col bubble bubble-mango">
+      <p class="label">The tamper</p>
+      <p class="code minus gap-top-sm">count &lt; 255</p>
+      <p class="code">count &lt; 254</p>
+      <p class="small gap-top-sm">One character. The tree now has a different digest.</p>
+    </div>
+    <div class="col stack">
+      <div>
+        <h3>Against the approved record</h3>
+        <p class="small">Verify returns CandidateMismatch.</p>
+      </div>
+      <div>
+        <h3>Looking up the new digest</h3>
+        <p class="small">No account exists at that address. Not approved.</p>
+      </div>
+    </div>
+  </div>
+  <p class="hash muted gap-top">Tampered tree cb1cf315…db51 · approved tree ec728147…7ba9b0</p>
+  <div class="foot"><p>Harness</p><p>Demo on an RLE codec task</p></div>
+  <aside>Scene three. After approval, someone changes one number in the approved code: 255 becomes 254. The tree has a new digest. Presenting it against the approved record gives CandidateMismatch. Looking it up the normal way finds no account at all. The approval belongs to one exact tree and does not travel to another.</aside>
+</section>
