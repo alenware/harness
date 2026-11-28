@@ -1,0 +1,21 @@
+[package]
+name = "harness-review"
+version = "0.1.0"
+edition = "2021"
+description = "Rebuilds the diff of a Harness trial round, applies deterministic review rules and packages the evidence"
+publish = false
+
+[lib]
+name = "harness_review"
+path = "src/lib.rs"
+
+[[bin]]
+name = "harness-review"
+path = "src/main.rs"
+
+[dependencies]
+hex = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+similar = "2"
