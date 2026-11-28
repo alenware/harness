@@ -541,10 +541,31 @@ def resolve_executable(executable: str) -> str:
         return executable
 
 
+def _find_file_on_path(name: str) -> str | None:
+    for directory in os.environ.get("PATH", "").split(os.pathsep):
+        if not directory:
+            continue
+        candidate = Path(directory) / name
+        if candidate.is_file():
+            return str(candidate)
+    return None
+
+
 def _resolve_windows_executable(executable: str) -> str:
     is_bare = _is_bare_executable_name(executable)
     if is_bare:
         found = shutil.which(executable)
+        names_shim = Path(executable).suffix.lower() in _WINDOWS_SHIM_SUFFIXES
+        if found is None and names_shim:
+            # shutil.which skips extensions missing from PATHEXT; a named shim must
+            # still be mapped, never handed to CreateProcess (cmd.exe re-parses argv).
+            found = _find_file_on_path(executable)
+            if found is None:
+                raise ExecutableResolutionError(
+                    f"Windows shim '{executable}' was not found on PATH; "
+                    "pass --option executable=<path to opencode.exe> "
+                    f"(or set {EXECUTABLE_ENV_VAR})"
+                )
         if found is None:
             return executable
         resolved_path = Path(found)

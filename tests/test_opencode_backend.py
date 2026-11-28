@@ -1506,3 +1506,33 @@ def test_posix_executable_resolution_is_unchanged(
 
     assert resolve_executable("opencode") == "opencode"
     assert resolve_executable(str(tmp_path / "opencode.cmd")) == str(tmp_path / "opencode.cmd")
+
+
+def test_windows_named_shim_outside_pathext_still_maps_to_native_exe(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # shutil.which ignores extensions missing from PATHEXT; the shim must not be launched.
+    npm_dir = tmp_path / "npm"
+    native_exe = npm_dir / "node_modules" / "@opencode" / "cli" / "bin" / "opencode.exe"
+    native_exe.parent.mkdir(parents=True)
+    (npm_dir / "opencode.cmd").write_text("@echo off\r\n", encoding="utf-8")
+    native_exe.write_bytes(b"stub-exe")
+
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(shutil, "which", lambda name: None)
+    monkeypatch.setenv("PATH", str(npm_dir))
+
+    assert resolve_executable("opencode.cmd") == str(native_exe)
+
+
+def test_windows_named_shim_missing_from_path_raises(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(shutil, "which", lambda name: None)
+    monkeypatch.setenv("PATH", str(tmp_path))
+
+    with pytest.raises(ExecutableResolutionError, match="was not found on PATH"):
+        resolve_executable("opencode.cmd")
