@@ -35,6 +35,10 @@ pub enum LogicError {
     CandidateMismatch,
     NotApproved,
     SelfApproval,
+    InvalidAmount,
+    BountyClosed,
+    BaseMismatch,
+    BountyNotExpired,
 }
 
 /// Checks the parameters of a new policy.
@@ -130,6 +134,49 @@ pub fn check_verify(
     }
     if status != Status::Approved {
         return Err(LogicError::NotApproved);
+    }
+    Ok(())
+}
+
+/// A bounty must hold something to pay.
+pub fn validate_bounty(amount: u64) -> Result<(), LogicError> {
+    if amount == 0 {
+        Err(LogicError::InvalidAmount)
+    } else {
+        Ok(())
+    }
+}
+
+/// May this attestation collect this bounty?
+///
+/// The bounty names the base tree the work had to start from, so an approved
+/// candidate for another task of the same policy cannot take it.
+pub fn check_bounty_claim(
+    open: bool,
+    bounty_base: &[u8; 32],
+    attested_base: &[u8; 32],
+    status: Status,
+) -> Result<(), LogicError> {
+    if !open {
+        return Err(LogicError::BountyClosed);
+    }
+    if bounty_base != attested_base {
+        return Err(LogicError::BaseMismatch);
+    }
+    if status != Status::Approved {
+        return Err(LogicError::NotApproved);
+    }
+    Ok(())
+}
+
+/// The funder gets the money back only after the deadline, so the bounty
+/// cannot be withdrawn while a candidate is being reviewed.
+pub fn check_bounty_refund(open: bool, now: i64, expires_at: i64) -> Result<(), LogicError> {
+    if !open {
+        return Err(LogicError::BountyClosed);
+    }
+    if now < expires_at {
+        return Err(LogicError::BountyNotExpired);
     }
     Ok(())
 }
@@ -258,5 +305,48 @@ mod tests {
         assert!(approvals.is_empty());
         let s = apply_approval(Status::Approvable, &mut approvals, &reviewers, REVIEWER_A, &AUTHOR, 1);
         assert_eq!(s, Ok(Status::Approved));
+    }
+
+    const BASE: [u8; 32] = [0xB0; 32];
+    const OTHER_BASE: [u8; 32] = [0xB1; 32];
+
+    #[test]
+    fn bounty_needs_an_amount() {
+        assert_eq!(validate_bounty(0), Err(LogicError::InvalidAmount));
+        assert_eq!(validate_bounty(1), Ok(()));
+    }
+
+    #[test]
+    fn bounty_pays_only_an_approved_candidate() {
+        assert_eq!(check_bounty_claim(true, &BASE, &BASE, Status::Approved), Ok(()));
+        for status in [Status::Blocked, Status::Approvable] {
+            assert_eq!(
+                check_bounty_claim(true, &BASE, &BASE, status),
+                Err(LogicError::NotApproved)
+            );
+        }
+    }
+
+    #[test]
+    fn bounty_rejects_work_on_another_base() {
+        assert_eq!(
+            check_bounty_claim(true, &BASE, &OTHER_BASE, Status::Approved),
+            Err(LogicError::BaseMismatch)
+        );
+    }
+
+    #[test]
+    fn closed_bounty_pays_nothing_more() {
+        assert_eq!(
+            check_bounty_claim(false, &BASE, &BASE, Status::Approved),
+            Err(LogicError::BountyClosed)
+        );
+        assert_eq!(check_bounty_refund(false, 10, 5), Err(LogicError::BountyClosed));
+    }
+
+    #[test]
+    fn refund_waits_for_the_deadline() {
+        assert_eq!(check_bounty_refund(true, 4, 5), Err(LogicError::BountyNotExpired));
+        assert_eq!(check_bounty_refund(true, 5, 5), Ok(()));
     }
 }

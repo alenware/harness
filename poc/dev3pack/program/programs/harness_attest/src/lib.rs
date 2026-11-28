@@ -3,9 +3,13 @@
 //! approved it. Code, logs and evidence stay off-chain; only hashes, a gate
 //! mask and the decision live here.
 //!
+//! A bounty holds lamports for one task (one base tree) and pays the declared
+//! author of a candidate only once that candidate is Approved.
+//!
 //! The rules themselves live in the `attest_logic` crate.
 
 use anchor_lang::prelude::*;
+use anchor_lang::system_program;
 use attest_logic::{self as logic, LogicError, MAX_MEMBERS};
 
 // Placeholder id. Replace it with the real program id before deploying
@@ -14,6 +18,7 @@ declare_id!("Fg6PaFpoGXkYsidMpWTK6W2BeZ7FEfcYkg476zPFsLnS");
 
 pub const POLICY_SEED: &[u8] = b"policy";
 pub const ATTESTATION_SEED: &[u8] = b"attestation";
+pub const BOUNTY_SEED: &[u8] = b"bounty";
 
 #[program]
 pub mod harness_attest {
@@ -133,6 +138,92 @@ pub mod harness_attest {
         });
         Ok(())
     }
+
+    /// Locks `amount` lamports for work that starts from `base_digest`.
+    pub fn open_bounty(
+        ctx: Context<OpenBounty>,
+        base_digest: [u8; 32],
+        amount: u64,
+        expires_at: i64,
+    ) -> Result<()> {
+        logic::validate_bounty(amount).map_err(to_err)?;
+        system_program::transfer(
+            CpiContext::new(
+                system_program::ID,
+                system_program::Transfer {
+                    from: ctx.accounts.funder.to_account_info(),
+                    to: ctx.accounts.bounty.to_account_info(),
+                },
+            ),
+            amount,
+        )?;
+        let bounty = &mut ctx.accounts.bounty;
+        bounty.policy = ctx.accounts.policy.key();
+        bounty.funder = ctx.accounts.funder.key();
+        bounty.base_digest = base_digest;
+        bounty.amount = amount;
+        bounty.expires_at = expires_at;
+        bounty.status = BountyStatus::Open;
+        bounty.paid_candidate = [0; 32];
+        bounty.bump = ctx.bumps.bounty;
+
+        emit!(BountyOpened {
+            policy: bounty.policy,
+            funder: bounty.funder,
+            base_digest,
+            amount,
+            expires_at,
+        });
+        Ok(())
+    }
+
+    /// Pays the bounty to the author declared in an Approved attestation.
+    /// Anyone may send this; the money can only go to that author.
+    pub fn claim_bounty(ctx: Context<ClaimBounty>) -> Result<()> {
+        let att = &ctx.accounts.attestation;
+        let bounty = &mut ctx.accounts.bounty;
+        logic::check_bounty_claim(
+            bounty.status == BountyStatus::Open,
+            &bounty.base_digest,
+            &att.base_digest,
+            att.status.into(),
+        )
+        .map_err(to_err)?;
+        bounty.status = BountyStatus::Paid;
+        bounty.paid_candidate = att.candidate_digest;
+        let amount = bounty.amount;
+        bounty.sub_lamports(amount)?;
+        ctx.accounts.author.add_lamports(amount)?;
+
+        emit!(BountyPaid {
+            policy: bounty.policy,
+            base_digest: bounty.base_digest,
+            candidate_digest: att.candidate_digest,
+            author: att.author,
+            amount,
+        });
+        Ok(())
+    }
+
+    /// Returns an unpaid bounty to its funder once the deadline has passed.
+    pub fn refund_bounty(ctx: Context<RefundBounty>) -> Result<()> {
+        let now = Clock::get()?.unix_timestamp;
+        let bounty = &mut ctx.accounts.bounty;
+        logic::check_bounty_refund(bounty.status == BountyStatus::Open, now, bounty.expires_at)
+            .map_err(to_err)?;
+        bounty.status = BountyStatus::Refunded;
+        let amount = bounty.amount;
+        bounty.sub_lamports(amount)?;
+        ctx.accounts.funder.add_lamports(amount)?;
+
+        emit!(BountyRefunded {
+            policy: bounty.policy,
+            base_digest: bounty.base_digest,
+            funder: bounty.funder,
+            amount,
+        });
+        Ok(())
+    }
 }
 
 #[derive(Accounts)]
@@ -192,6 +283,43 @@ pub struct Verify<'info> {
     pub attestation: Account<'info, Attestation>,
 }
 
+#[derive(Accounts)]
+#[instruction(base_digest: [u8; 32])]
+pub struct OpenBounty<'info> {
+    #[account(mut)]
+    pub funder: Signer<'info>,
+    pub policy: Account<'info, Policy>,
+    // One bounty per (policy, funder, base tree).
+    #[account(
+        init,
+        payer = funder,
+        space = 8 + Bounty::INIT_SPACE,
+        seeds = [BOUNTY_SEED, policy.key().as_ref(), funder.key().as_ref(), base_digest.as_ref()],
+        bump,
+    )]
+    pub bounty: Account<'info, Bounty>,
+    pub system_program: Program<'info, System>,
+}
+
+#[derive(Accounts)]
+pub struct ClaimBounty<'info> {
+    pub policy: Account<'info, Policy>,
+    #[account(mut, has_one = policy)]
+    pub bounty: Account<'info, Bounty>,
+    #[account(has_one = policy)]
+    pub attestation: Account<'info, Attestation>,
+    #[account(mut, address = attestation.author @ HarnessError::WrongAuthor)]
+    pub author: SystemAccount<'info>,
+}
+
+#[derive(Accounts)]
+pub struct RefundBounty<'info> {
+    #[account(mut)]
+    pub funder: Signer<'info>,
+    #[account(mut, has_one = funder @ HarnessError::WrongFunder)]
+    pub bounty: Account<'info, Bounty>,
+}
+
 #[account]
 #[derive(InitSpace)]
 pub struct Policy {
@@ -224,6 +352,28 @@ pub struct Attestation {
     pub slot: u64,
     pub unix_timestamp: i64,
     pub bump: u8,
+}
+
+#[account]
+#[derive(InitSpace)]
+pub struct Bounty {
+    pub policy: Pubkey,
+    pub funder: Pubkey,
+    // The tree the work must start from; this is what ties the money to a task.
+    pub base_digest: [u8; 32],
+    pub amount: u64,
+    pub expires_at: i64,
+    pub status: BountyStatus,
+    // Zero until the bounty is paid.
+    pub paid_candidate: [u8; 32],
+    pub bump: u8,
+}
+
+#[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, PartialEq, Eq, Debug, InitSpace)]
+pub enum BountyStatus {
+    Open,
+    Paid,
+    Refunded,
 }
 
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, PartialEq, Eq, Debug, InitSpace)]
@@ -282,6 +432,32 @@ pub struct Verified {
     pub approvals: u8,
 }
 
+#[event]
+pub struct BountyOpened {
+    pub policy: Pubkey,
+    pub funder: Pubkey,
+    pub base_digest: [u8; 32],
+    pub amount: u64,
+    pub expires_at: i64,
+}
+
+#[event]
+pub struct BountyPaid {
+    pub policy: Pubkey,
+    pub base_digest: [u8; 32],
+    pub candidate_digest: [u8; 32],
+    pub author: Pubkey,
+    pub amount: u64,
+}
+
+#[event]
+pub struct BountyRefunded {
+    pub policy: Pubkey,
+    pub base_digest: [u8; 32],
+    pub funder: Pubkey,
+    pub amount: u64,
+}
+
 #[error_code]
 pub enum HarnessError {
     #[msg("Invalid policy: 1-4 runners, 1-4 reviewers, 1 <= required_approvals <= reviewers")]
@@ -302,6 +478,18 @@ pub enum HarnessError {
     NotApproved,
     #[msg("Reviewer is the author of this candidate")]
     SelfApproval,
+    #[msg("Bounty amount must be greater than zero")]
+    InvalidAmount,
+    #[msg("Bounty was already paid or refunded")]
+    BountyClosed,
+    #[msg("Candidate does not start from the base tree this bounty pays for")]
+    BaseMismatch,
+    #[msg("Bounty deadline has not passed yet")]
+    BountyNotExpired,
+    #[msg("Recipient is not the author recorded in the attestation")]
+    WrongAuthor,
+    #[msg("Signer is not the funder of this bounty")]
+    WrongFunder,
 }
 
 fn to_err(e: LogicError) -> HarnessError {
@@ -315,5 +503,9 @@ fn to_err(e: LogicError) -> HarnessError {
         LogicError::CandidateMismatch => HarnessError::CandidateMismatch,
         LogicError::NotApproved => HarnessError::NotApproved,
         LogicError::SelfApproval => HarnessError::SelfApproval,
+        LogicError::InvalidAmount => HarnessError::InvalidAmount,
+        LogicError::BountyClosed => HarnessError::BountyClosed,
+        LogicError::BaseMismatch => HarnessError::BaseMismatch,
+        LogicError::BountyNotExpired => HarnessError::BountyNotExpired,
     }
 }

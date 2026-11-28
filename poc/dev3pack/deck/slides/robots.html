@@ -1,0 +1,24 @@
+<section id="robots" data-transition="fade">
+  <p class="label">Robots</p>
+  <h2>The same gates check a robot’s safety rules.</h2>
+  <div class="row">
+    <div class="col stack">
+      <div>
+        <h3>The task: a speed limiter</h3>
+        <p class="small">Never over the speed limit. Never a jump larger than one step. Never away from the target.</p>
+      </div>
+      <div class="row center" style="gap:16px"><p class="pill pill-sky">Passed</p><p>Protected, tests, types</p></div>
+      <div class="row center" style="gap:16px"><p class="pill pill-quiet">Not passed</p><p>Properties</p></div>
+      <p class="small muted">The second candidate passes all five gates, with 50,000 fuzz runs.</p>
+    </div>
+    <div class="col bubble bubble-mango">
+      <p class="label">Counterexample found</p>
+      <p class="code gap-top-sm">limit_speed(0, -2, 1, 1) returns 1</p>
+      <p class="small gap-top-sm">The planner asked for reverse. The first candidate commanded forward.</p>
+      <h3 class="gap-top">Status: Blocked</h3>
+    </div>
+  </div>
+  <p class="warm gap-top">The gate finds it before a motor does.</p>
+  <div class="foot"><p>Harness</p><p>Where it goes</p></div>
+  <aside>The same pipeline works on robot control code. The task is a speed limiter for a mobile robot: the command must stay under the speed limit, change by at most one step per tick, and never move away from the target. The first candidate passes the hidden tests and the type check, and the property gate finds a case where a too-fast reverse target becomes a forward command. The second candidate passes all five gates, including fifty thousand fuzz runs. This is a controller function checked in a container. No robot and no simulator are involved yet.</aside>
+</section>

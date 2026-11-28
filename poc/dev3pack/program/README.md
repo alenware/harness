@@ -9,6 +9,9 @@ gates y la decisión.
 Con eso cualquiera (por ejemplo, un check de GitHub) puede preguntar: "¿este
 candidato exacto, con este digest, está aprobado?".
 
+El mismo registro puede liberar un pago: alguien bloquea SOL para una tarea
+(un bounty) y el programa solo lo entrega al autor de un candidato aprobado.
+
 **Dirección en devnet:** todavía no desplegado. El id que hay en
 `declare_id!` y en `Anchor.toml` (`Fg6PaFpoGXkYsidMpWTK6W2BeZ7FEfcYkg476zPFsLnS`)
 es un marcador de posición.
@@ -43,6 +46,8 @@ No prueba que:
 | `Policy` | `["policy", authority, policy_id]` | `authority`, `policy_id` (sha256 del fichero de política), `required_gates_mask`, `required_approvals`, `runners` (≤4), `reviewers` (≤4), `bump` |
 | `Attestation` | `["attestation", policy, candidate_digest]` | `policy`, `candidate_digest`, `base_digest`, `report_hash`, `gates_passed_mask`, `blocking_findings`, `runner`, `author`, `status`, `approvals` (≤4), `slot`, `unix_timestamp`, `bump` |
 
+| `Bounty` | `["bounty", policy, funder, base_digest]` | `policy`, `funder`, `base_digest` (la tarea), `amount` (lamports), `expires_at` (unix), `status` (`Open` / `Paid` / `Refunded`), `paid_candidate`, `bump`. Los lamports del bounty están en la propia cuenta |
+
 Bits de las máscaras, en este orden: `protected`=1, `tests`=2, `types`=4,
 `properties`=8, `fuzz`=16. Las cinco juntas son 31.
 
@@ -54,8 +59,33 @@ Bits de las máscaras, en este orden: `protected`=1, `tests`=2, `types`=4,
 | `attest(candidate_digest, base_digest, report_hash, gates_passed_mask, blocking_findings, author)` | un runner | Crea la atestación y guarda quién es el autor del candidato (lo declara el runner; el autor no firma). `Approvable` si pasaron todos los gates exigidos y hay 0 hallazgos bloqueantes; si no, `Blocked`. Solo una por (política, candidato): repetirla falla | `UnauthorizedRunner`, `InvalidMask` |
 | `approve(candidate_digest)` | un revisor | Añade la aprobación. Con `required_approvals` aprobaciones pasa a `Approved` | `UnauthorizedReviewer`, `SelfApproval` (el revisor es el autor), `PolicyNotMet` (si está Blocked), `AlreadyApproved` |
 | `verify(presented_digest)` | nadie (solo paga la comisión, o se simula) | Comprueba sin cambiar estado | `CandidateMismatch`, `NotApproved` |
+| `open_bounty(base_digest, amount, expires_at)` | quien paga (funder) | Crea el bounty y mueve `amount` lamports del funder a la cuenta del bounty | `InvalidAmount` |
+| `claim_bounty()` | nadie (cualquiera la envía) | Si la atestación es de la misma política, de la misma base y está `Approved`, paga `amount` al `author` de la atestación y marca el bounty como `Paid` | `BountyClosed`, `BaseMismatch`, `NotApproved`, `WrongAuthor` |
+| `refund_bounty()` | el funder | Pasado `expires_at`, devuelve `amount` al funder y marca el bounty como `Refunded` | `BountyClosed`, `BountyNotExpired`, `WrongFunder` |
 
-Eventos: `Attested`, `Approved`, `Verified`.
+Eventos: `Attested`, `Approved`, `Verified`, `BountyOpened`, `BountyPaid`,
+`BountyRefunded`.
+
+### Qué garantiza el bounty y qué no
+
+Garantiza que:
+
+- el dinero solo sale hacia el `author` de una atestación `Approved` de esa
+  política y esa base, o de vuelta al funder cuando vence el plazo;
+- quien envía `claim_bounty` no puede cambiar el destinatario;
+- se paga una sola vez.
+
+No garantiza que:
+
+- el trabajo sea bueno. El funder se fía del runner y de los revisores de la
+  política: si se ponen de acuerdo, pueden aprobar cualquier cosa y cobrar;
+- cobre el mejor candidato. Cobra el primero aprobado sobre esa base que
+  alguien reclame;
+- el autor sea quien dice el runner (misma limitación que arriba).
+
+Detalles: la renta de la cuenta del bounty se queda en ella (no hay
+instrucción para cerrarla), y pagar a un autor sin fondos una cantidad menor
+que el mínimo de renta puede fallar.
 
 ### Dos formas de verificar
 
@@ -126,6 +156,14 @@ Además: runner y revisor no autorizados, aprobación duplicada, atestación
 repetida y autoaprobación (el autor figura como revisor y aun así `approve`
 da `SelfApproval`).
 
+Bounty (5 escenas): se paga al autor tras la aprobación y no se puede cobrar
+dos veces ni devolver después; sigue bloqueado mientras el candidato está
+`Blocked` o `Approvable`; no se puede desviar a otra cuenta (`WrongAuthor`);
+un candidato aprobado de otra tarea no cobra (`BaseMismatch`); la devolución
+solo funciona vencido el plazo y solo para el funder.
+
+Resultado actual: 18 tests de reglas y 11 escenas, 29 en total.
+
 ## Cliente
 
 `client/attest.ts` lee un `evidence.json` del revisor (`candidate_digest`,
@@ -134,6 +172,8 @@ da `SelfApproval`).
 manda `init-policy`, `attest`, `approve` o `verify`. `attest` recibe además
 la clave pública del autor como argumento. Ver la cabecera del
 fichero para el uso y las variables de entorno.
+
+El cliente todavía no tiene comandos para el bounty.
 
 Estado: compila (`tsc`) y arranca, pero **no lo he probado contra un
 validador**. `client/smoke.sh` lo haría contra `solana-test-validator` dentro

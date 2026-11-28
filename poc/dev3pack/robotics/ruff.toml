@@ -1,0 +1,8 @@
+# Same rules as the repository. Test files in a task use plain asserts, as the
+# root config allows under tests/ (the tasks/ folder is excluded there for the
+# same reason).
+extend = "../../../ruff.toml"
+
+[lint.per-file-ignores]
+"**/tests/**" = ["S101"]
+"**/hidden/**" = ["S101"]
