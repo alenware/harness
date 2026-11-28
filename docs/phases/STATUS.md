@@ -12,7 +12,7 @@ true when the PR merges.
 | 3 Property and fuzz gates | merged | Gemini 4 Neon (Antigravity) | GPT gpt-6.2-sol (Codex) | #6 | — |
 | 4 Tasks and trial loop | merged | Gemini 4 Neon (Antigravity) | GPT gpt-6.2-sol (Codex) | #7 | — |
 | 5 Native backend | merged | Gemini 4 Neon (Antigravity) | GPT gpt-6.2-sol (Codex) | #8 | pending (human): real-model run (`uv run harness run tasks/01-truncate-utf8 --backend native --runner docker`) |
-| 6 opencode backend | merged | Gemini 4 Neon (Antigravity) | GPT gpt-6.2-sol (Codex) | #9 | pending (human): real opencode run (`uv run harness run tasks/01-truncate-utf8 --backend opencode --runner docker`); interactive protected-file refusal check in rendered workspace |
+| 6 opencode backend | merged | Gemini 4 Neon (Antigravity) | GPT gpt-6.2-sol (Codex) | #9 | — (done by the human on 2026-11-27: real opencode run `resolved` in 1 round, all 5 gates pass, needed `--option executable=...` on Windows, see #10; interactive edit of `tests/test_public.py` refused) |
 | 7 Eval and report | not started | | | | |
 | 8 Ten tasks, pilot, publication | not started | | | | |
 
@@ -31,6 +31,8 @@ the code does not say.
 - `harness.mcp_server` exposes stdio MCP tool `run_gates` (interactive only, disabled in trials) via `mcp==2.3.0`; runs `protected` (when `HARNESS_TASK` is set), `types`, and visible `tests/`, and never reads `hidden/`.
 - All CI tests run offline via `sys.executable tests/fixtures/opencode/fake_opencode.py` and in-process `mcp.Client(server)` without opencode, Docker, or bash; `mcp` was added to `pyproject.toml` and `uv.lock`.
 - Docker-marked tests from phases 2 and 3 can fail under heavy concurrent load on Windows and pass when rerun alone (seen twice during phase 6 review); they depend on timing.
+- Manual checks (2026-11-27, opencode v2.0.5 on Windows, `openrouter/deepseek/deepseek-v4.1-flash-1017`): `uv run harness run tasks/01-truncate-utf8 --backend opencode --runner docker` failed with `infra_error` (`[WinError 2]`) because npm installs opencode as `.cmd`/`.ps1` shims (fix: #10); with `--option executable=<npm>\node_modules\@opencode\cli\bin\opencode.exe` it ended `resolved` in 1 round (63.8 s, 23,649 input / 1,237 output tokens, $0.0057, `known=True`, no warnings). In an interactive session in a rendered workspace, an edit of `tests/test_public.py` was refused by `protect.ts` (`Protected file cannot be modified (tests/**)`) and the file stayed unchanged.
+- On Windows the real run wrote `trajectory.jsonl` lines ending in CR CR LF (fix: #11).
 
 ### Phase 5
 
