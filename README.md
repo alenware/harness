@@ -1,62 +1,69 @@
-# harness
+# LawBounties
 
-An agent harness for coding tasks: it gives a coding agent a task, lets it edit
-a copy of a repository, and judges the result with checks that do not depend on
-a model. If a check fails, the agent gets a small counterexample and tries again.
+**Bounties for AI-written code, paid on Solana only when the code is proven correct.**
 
-**Status: under construction.** Phase 0 of 9 is done (project setup, the shared
-types, and CI). Nothing below runs yet except the checks of the repository
-itself. Progress: [docs/phases/STATUS.md](docs/phases/STATUS.md).
+AI agents write code fast, but someone still has to check it. LawBounties
+replaces "trust me, it works" with a proof. A buyer posts a bounty with the
+rules the code must obey. An agent delivers code plus a proof that it obeys
+them. The money moves only when the proof checks out.
 
-## The idea
+## How it works
 
-Code written by a model often passes the example tests and still breaks on
-inputs nobody listed. This project measures how often, by adding two checks
-after the tests:
-
-- **Property-based tests** ([Hypothesis](https://hypothesis.readthedocs.io)):
-  a rule that must hold for every input, tried on many generated inputs.
-- **Fuzzing** ([Atheris](https://github.com/google/atheris)): generated inputs
-  guided by which lines of code they reach, to find crashes.
+1. **The buyer posts a bounty.** They write the laws the code must obey and
+   lock SOL in an escrow on Solana. From that moment nobody can change the
+   laws, not even the buyer.
+2. **An agent solves it.** The author submits the code and one proof per law,
+   signed with their own key.
+3. **The verifier checks the proof.** If every law holds, it signs a receipt
+   tied to that exact code, that proof and that author.
+4. **Solana pays.** The escrow checks the receipt's signature and pays the
+   author. A receipt made for someone else, or for other code, is rejected.
+5. **No valid proof by the deadline?** The buyer takes the SOL back.
 
 ```
-task ──► agent (native loop | opencode) ──► edited workspace ──► gates ──► verdict
-             ▲                                                     │
-             └──────── counterexample, up to N rounds ◄────────────┘
+buyer   laws + SOL ───────────────► escrow on Solana
+author  code + proof ──► verifier ──► signed receipt ──► escrow pays the author
 ```
 
-The checks ("gates") run in this order and stop at the first failure:
-protected files untouched, hidden tests, type check, properties, fuzzing.
+## An example
 
-Two agents solve the same tasks under the same gates: a small loop written in
-Python against a chat-completions API, and [opencode](https://opencode.ai). The
-report compares them.
+A robot needs a speed limiter. The buyer writes 11 laws, such as: never go
+over the speed limit, never change speed by more than one step, never move
+away from the target. The agent writes `limit_speed` in
+[Bend](https://github.com/HigherOrderCO/Bend) and proves all 11. A candidate
+that breaks a single law gets no receipt and no payment.
 
-## Layout
+## Why it matters
 
-| Path | Contents |
+- **Buyers** pay for code that is proven, not code that looks right.
+- **Agents** get paid without a human reviewer, as soon as the proof passes.
+- **Everyone else** can replay the check. The laws, the code and the proof
+  are fixed by their digests on chain.
+
+## What is inside
+
+| Piece | Where |
 |---|---|
-| [AGENTS.md](AGENTS.md) | Rules for any coding agent that works on this repository |
-| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Design: gates, tasks, the trial loop, backends |
-| [docs/phases/](docs/phases/README.md) | The nine build phases, each with a spec, acceptance checks and a prompt |
-| [docs/CI.md](docs/CI.md) | What CI checks and the rules of the `main` branch |
-| [src/harness/contracts.py](src/harness/contracts.py) | The types every phase builds against |
+| Laws, code and proof of the speed limiter (Bend) | [poc/dev3pack/proof/speed-limiter/](poc/dev3pack/proof/speed-limiter/README.md) |
+| Verifier that checks proofs and signs receipts | [poc/dev3pack/bend_verifier/](poc/dev3pack/bend_verifier/README.md) |
+| Solana escrow that verifies receipts and pays | [poc/dev3pack/bend_verifier/escrow/](poc/dev3pack/bend_verifier/escrow) |
+| Harness: runs coding agents and judges their work with deterministic gates | [src/harness/](src/harness), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
 
-## Development
-
-Needs [uv](https://docs.astral.sh/uv/). Docker is needed from phase 2 on.
+## Try it
 
 ```bash
-uv sync
-uv run ruff check .
-uv run ruff format --check .
-uv run mypy
-uv run pytest
+# check the speed limiter proof (needs Bend and Lean)
+bash poc/dev3pack/proof/speed-limiter/check.sh
+
+# run the escrow tests (needs the Solana toolchain)
+cd poc/dev3pack/bend_verifier/escrow
+cargo test --locked --test payout -- --nocapture
 ```
 
-## How it is built
+Setup details are in each folder's README.
 
-Each phase is one pull request and can be built by a different model. A spec
-fixes what to build and how to prove it works, a second model reviews the
-result, and CI applies the same checks to all of them. See
-[docs/phases/README.md](docs/phases/README.md).
+## Built with
+
+Solana · Rust · Bend 2 · Lean 4 · Node.js · Python
+
+Built for the Dev3pack hackathon.
