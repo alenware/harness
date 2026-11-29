@@ -1,91 +1,223 @@
 use anchor_lang::{
-    error::ERROR_CODE_OFFSET,
-    prelude::Pubkey,
-    solana_program::instruction::{AccountMeta, Instruction},
-    system_program, AccountDeserialize, InstructionData, ToAccountMetas,
+    compat::solana_instructions_sysvar, error::ERROR_CODE_OFFSET, prelude::Pubkey,
+    solana_program::instruction::Instruction, system_program, AccountDeserialize, InstructionData,
+    ToAccountMetas,
 };
 use litesvm::LiteSVM;
 use solana_keypair::Keypair;
 use solana_message::{Message, VersionedMessage};
 use solana_signer::Signer;
 use solana_transaction::versioned::VersionedTransaction;
-use speed_limiter_escrow::{accounts, instruction, Bounty, EscrowError, Receipt};
+use speed_limiter_escrow::{
+    accounts, instruction, Bounty, BountyState, EscrowError, ReceiptMessage, ED25519_PROGRAM_ID,
+};
 use std::io::Read;
 
 const BOUNTY_ID: [u8; 32] = [1; 32];
 const PAYOUT: u64 = 2_000_000_000;
-
-struct Digests {
-    laws: [u8; 32],
-    checker: [u8; 32],
-    candidate: [u8; 32],
-    proof: [u8; 32],
-}
+const DEADLINE: u64 = 500;
+const ELF: &[u8] = include_bytes!("../target/deploy/speed_limiter_escrow.so");
 
 struct Scenario {
     svm: LiteSVM,
+    funder: Keypair,
     author: Keypair,
-    verifier: Keypair,
     relayer: Keypair,
-    receipt: Receipt,
+    verifier: Pubkey,
+    bounty: Pubkey,
+    submission: Pubkey,
+    receipt: ReceiptMessage,
 }
 
 impl Scenario {
     fn open_and_submit(
-        digests: Digests,
-        bounty_id: [u8; 32],
+        funder: Keypair,
         author: Keypair,
-        verifier: Keypair,
+        verifier: Pubkey,
+        receipt: ReceiptMessage,
     ) -> Self {
         let mut svm = LiteSVM::new();
         assert!(
             svm.get_sigverify(),
-            "the simulator must authenticate transaction signatures"
+            "the simulator must check transaction signatures"
         );
-        let elf = include_bytes!("../target/deploy/speed_limiter_escrow.so");
         let program = speed_limiter_escrow::id();
-        svm.add_program(program, elf).unwrap();
-        let funder = Keypair::new();
+        assert_eq!(receipt.program, program);
+        assert_eq!(receipt.funder, funder.pubkey());
+        assert_eq!(receipt.author, author.pubkey());
+        svm.add_program(program, ELF).unwrap();
         let relayer = Keypair::new();
-        for signer in [&funder, &verifier, &author, &relayer] {
+        for signer in [&funder, &author, &relayer] {
             svm.airdrop(&signer.pubkey(), 10_000_000_000).unwrap();
         }
+
         let (bounty, _) = Pubkey::find_program_address(
-            &[b"bounty", funder.pubkey().as_ref(), &bounty_id],
-            &program,
-        );
-        let (submission, _) = Pubkey::find_program_address(
-            &[
-                b"submission",
-                bounty.as_ref(),
-                author.pubkey().as_ref(),
-                &digests.candidate,
-            ],
+            &[b"bounty", funder.pubkey().as_ref(), &receipt.bounty_id],
             &program,
         );
         send(
             &mut svm,
             &funder,
-            instruction::Open {
-                bounty_id,
-                law_digest: digests.laws,
-                checker_digest: digests.checker,
-                verifier: verifier.pubkey(),
-                amount: PAYOUT,
-            },
-            accounts::Open {
-                bounty,
-                funder: funder.pubkey(),
-                system_program: system_program::ID,
-            },
+            vec![escrow(
+                instruction::Open {
+                    bounty_id: receipt.bounty_id,
+                    policy_digest: receipt.policy_digest,
+                    law_digest: receipt.law_digest,
+                    checker_digest: receipt.checker_digest,
+                    verifier,
+                    deadline_slot: receipt.deadline_slot,
+                    amount: PAYOUT,
+                },
+                accounts::Open {
+                    bounty,
+                    funder: funder.pubkey(),
+                    system_program: system_program::ID,
+                },
+            )],
         )
         .expect("open bounty");
-        send(
+        let submission = submit(
             &mut svm,
+            bounty,
             &author,
+            receipt.candidate_digest,
+            receipt.proof_digest,
+        )
+        .expect("author signs submission");
+        Self {
+            svm,
+            funder,
+            author,
+            relayer,
+            verifier,
+            bounty,
+            submission,
+            receipt,
+        }
+    }
+
+    fn record(
+        &mut self,
+        submission: Pubkey,
+        verifier: Pubkey,
+        signature: [u8; 64],
+        message: &[u8],
+    ) -> Result<String, String> {
+        let verify = ed25519(verifier, signature, message);
+        let record = self.record_instruction(submission);
+        send(&mut self.svm, &self.relayer, vec![verify, record])
+    }
+
+    fn record_instruction(&self, submission: Pubkey) -> Instruction {
+        escrow(
+            instruction::RecordVerification {},
+            accounts::RecordVerification {
+                bounty: self.bounty,
+                submission,
+                instructions: solana_instructions_sysvar::ID,
+            },
+        )
+    }
+
+    fn claim(&mut self, submission: Pubkey, author: Pubkey) -> Result<String, String> {
+        send(
+            &mut self.svm,
+            &self.relayer,
+            vec![escrow(
+                instruction::FinalizeAndPay {},
+                accounts::FinalizeAndPay {
+                    bounty: self.bounty,
+                    submission,
+                    author,
+                },
+            )],
+        )
+    }
+
+    fn refund(&mut self) -> Result<String, String> {
+        send(
+            &mut self.svm,
+            &self.funder,
+            vec![escrow(
+                instruction::Refund {},
+                accounts::Refund {
+                    bounty: self.bounty,
+                    funder: self.funder.pubkey(),
+                },
+            )],
+        )
+    }
+
+    fn balances(&self) -> (u64, u64) {
+        (
+            self.balance(&self.bounty),
+            self.balance(&self.author.pubkey()),
+        )
+    }
+
+    fn balance(&self, address: &Pubkey) -> u64 {
+        self.svm.get_account(address).unwrap().lamports
+    }
+
+    fn state(&self) -> BountyState {
+        let account = self.svm.get_account(&self.bounty).unwrap();
+        Bounty::try_deserialize(&mut account.data.as_slice())
+            .unwrap()
+            .state
+    }
+}
+
+fn escrow(data: impl InstructionData, accounts: impl ToAccountMetas) -> Instruction {
+    Instruction::new_with_bytes(
+        speed_limiter_escrow::id(),
+        &data.data(),
+        accounts.to_account_metas(None),
+    )
+}
+
+fn ed25519(verifier: Pubkey, signature: [u8; 64], message: &[u8]) -> Instruction {
+    let mut data = vec![1, 0];
+    for field in [
+        48,
+        u16::MAX,
+        16,
+        u16::MAX,
+        112,
+        message.len() as u16,
+        u16::MAX,
+    ] {
+        data.extend_from_slice(&field.to_le_bytes());
+    }
+    data.extend_from_slice(verifier.as_ref());
+    data.extend_from_slice(&signature);
+    data.extend_from_slice(message);
+    Instruction::new_with_bytes(ED25519_PROGRAM_ID, &data, vec![])
+}
+
+fn submit(
+    svm: &mut LiteSVM,
+    bounty: Pubkey,
+    author: &Keypair,
+    candidate: [u8; 32],
+    proof: [u8; 32],
+) -> Result<Pubkey, String> {
+    let (submission, _) = Pubkey::find_program_address(
+        &[
+            b"submission",
+            bounty.as_ref(),
+            author.pubkey().as_ref(),
+            &candidate,
+            &proof,
+        ],
+        &speed_limiter_escrow::id(),
+    );
+    send(
+        svm,
+        author,
+        vec![escrow(
             instruction::Submit {
-                candidate_digest: digests.candidate,
-                proof_digest: digests.proof,
+                candidate_digest: candidate,
+                proof_digest: proof,
             },
             accounts::Submit {
                 author: author.pubkey(),
@@ -93,127 +225,21 @@ impl Scenario {
                 submission,
                 system_program: system_program::ID,
             },
-        )
-        .expect("author signs submission");
-        let receipt = Receipt {
-            bounty,
-            submission,
-            author: author.pubkey(),
-            law_digest: digests.laws,
-            checker_digest: digests.checker,
-            candidate_digest: digests.candidate,
-            proof_digest: digests.proof,
-        };
-        Self {
-            svm,
-            author,
-            verifier,
-            relayer,
-            receipt,
-        }
-    }
-
-    fn submit_mutant(&mut self, candidate_digest: [u8; 32]) -> Pubkey {
-        let (submission, _) = Pubkey::find_program_address(
-            &[
-                b"submission",
-                self.receipt.bounty.as_ref(),
-                self.receipt.author.as_ref(),
-                &candidate_digest,
-            ],
-            &speed_limiter_escrow::id(),
-        );
-        send(
-            &mut self.svm,
-            &self.author,
-            instruction::Submit {
-                candidate_digest,
-                proof_digest: self.receipt.proof_digest,
-            },
-            accounts::Submit {
-                author: self.receipt.author,
-                bounty: self.receipt.bounty,
-                submission,
-                system_program: system_program::ID,
-            },
-        )
-        .expect("same author signs mutated code with the original proof");
-        submission
-    }
-
-    fn record(&mut self, receipt: Receipt, authorized: bool) -> Result<String, String> {
-        self.record_for(self.receipt.submission, receipt, authorized)
-    }
-
-    fn record_for(
-        &mut self,
-        submission: Pubkey,
-        receipt: Receipt,
-        authorized: bool,
-    ) -> Result<String, String> {
-        let signer = if authorized {
-            &self.verifier
-        } else {
-            &self.relayer
-        };
-        send(
-            &mut self.svm,
-            signer,
-            instruction::RecordVerification { receipt },
-            accounts::RecordVerification {
-                verifier: signer.pubkey(),
-                bounty: self.receipt.bounty,
-                submission,
-            },
-        )
-    }
-
-    fn claim(&mut self) -> Result<String, String> {
-        self.claim_to(self.receipt.author)
-    }
-
-    fn claim_to(&mut self, author: Pubkey) -> Result<String, String> {
-        self.claim_from(self.receipt.submission, author)
-    }
-
-    fn claim_from(&mut self, submission: Pubkey, author: Pubkey) -> Result<String, String> {
-        send(
-            &mut self.svm,
-            &self.relayer,
-            instruction::FinalizeAndPay {},
-            accounts::FinalizeAndPay {
-                bounty: self.receipt.bounty,
-                submission,
-                author,
-            },
-        )
-    }
-
-    fn balances(&self) -> (u64, u64) {
-        (
-            self.svm.get_account(&self.receipt.bounty).unwrap().lamports,
-            self.svm.get_account(&self.receipt.author).unwrap().lamports,
-        )
-    }
-
-    fn is_paid(&self) -> bool {
-        let account = self.svm.get_account(&self.receipt.bounty).unwrap();
-        Bounty::try_deserialize(&mut account.data.as_slice())
-            .unwrap()
-            .paid
-    }
+        )],
+    )?;
+    Ok(submission)
 }
 
 fn send(
     svm: &mut LiteSVM,
     payer: &Keypair,
-    data: impl InstructionData,
-    accounts: impl ToAccountMetas,
+    instructions: Vec<Instruction>,
 ) -> Result<String, String> {
-    let metas: Vec<AccountMeta> = accounts.to_account_metas(None);
-    let ix = Instruction::new_with_bytes(speed_limiter_escrow::id(), &data.data(), metas);
-    let message =
-        Message::new_with_blockhash(&[ix], Some(&payer.pubkey()), &svm.latest_blockhash());
+    let message = Message::new_with_blockhash(
+        &instructions,
+        Some(&payer.pubkey()),
+        &svm.latest_blockhash(),
+    );
     let transaction =
         VersionedTransaction::try_new(VersionedMessage::Legacy(message), &[payer]).unwrap();
     let signature = transaction.signatures[0].to_string();
@@ -230,132 +256,174 @@ fn rejected(outcome: Result<String, String>, expected: EscrowError) {
     assert!(error.contains(&format!("Custom({code})")), "{error}");
 }
 
-fn assert_payout(mut demo: Scenario, rejected_candidate: Option<[u8; 32]>) {
-    let mutant = rejected_candidate.map(|candidate| {
-        assert_ne!(candidate, demo.receipt.candidate_digest);
-        demo.submit_mutant(candidate)
-    });
+fn synthetic(funder: &Keypair, author: &Keypair) -> ReceiptMessage {
+    ReceiptMessage {
+        program: speed_limiter_escrow::id(),
+        funder: funder.pubkey(),
+        bounty_id: BOUNTY_ID,
+        policy_digest: [6; 32],
+        author: author.pubkey(),
+        law_digest: [2; 32],
+        checker_digest: [3; 32],
+        candidate_digest: [4; 32],
+        proof_digest: [5; 32],
+        deadline_slot: DEADLINE,
+    }
+}
+
+fn assert_payout(
+    mut demo: Scenario,
+    signature: [u8; 64],
+    message: &[u8],
+    discarded_candidate: [u8; 32],
+) {
+    assert_eq!(message, demo.receipt.signing_bytes().unwrap());
+    let author = demo.author.pubkey();
+    let verifier = demo.verifier;
+    let original = demo.submission;
+    let bounty = demo.bounty;
+    let proof = demo.receipt.proof_digest;
+    let swapped = submit(
+        &mut demo.svm,
+        bounty,
+        &demo.author,
+        discarded_candidate,
+        proof,
+    )
+    .unwrap();
+    let other_author = submit(
+        &mut demo.svm,
+        bounty,
+        &demo.relayer,
+        demo.receipt.candidate_digest,
+        proof,
+    )
+    .unwrap();
+    let revised_proof = submit(
+        &mut demo.svm,
+        bounty,
+        &demo.author,
+        demo.receipt.candidate_digest,
+        [19; 32],
+    )
+    .unwrap();
+    assert_ne!(revised_proof, original);
     let locked = demo.balances();
 
-    rejected(demo.claim(), EscrowError::MissingVerification);
-    assert_eq!(demo.balances(), locked);
-    assert!(!demo.is_paid());
-    println!("MISSING VERIFICATION  {locked:?} -> {:?}", demo.balances());
-
-    if let Some(submission) = mutant {
-        let author = demo.receipt.author;
-        let original = demo.receipt.clone();
-        rejected(
-            demo.record_for(submission, original.clone(), true),
-            EscrowError::ReceiptMismatch,
-        );
-        let wrong_code = Receipt {
-            submission,
-            ..original
-        };
-        rejected(
-            demo.record_for(submission, wrong_code, true),
-            EscrowError::ReceiptMismatch,
-        );
-        rejected(
-            demo.claim_from(submission, author),
-            EscrowError::MissingVerification,
-        );
-        assert_eq!(demo.balances(), locked);
-        assert!(!demo.is_paid());
-        println!(
-            "BEND-REJECTED CODE    original proof and receipt cannot pay the mutated submission"
-        );
-    }
-
-    let candidate = Receipt {
-        candidate_digest: [241; 32],
-        ..demo.receipt.clone()
-    };
-    let laws = Receipt {
-        law_digest: [242; 32],
-        ..demo.receipt.clone()
-    };
-    let proof = Receipt {
-        proof_digest: [243; 32],
-        ..demo.receipt.clone()
-    };
-    let bounty = Receipt {
-        bounty: Pubkey::new_from_array([244; 32]),
-        ..demo.receipt.clone()
-    };
-    let checker = Receipt {
-        checker_digest: [245; 32],
-        ..demo.receipt.clone()
-    };
-    let wrong_author = Receipt {
-        author: demo.relayer.pubkey(),
-        ..demo.receipt.clone()
-    };
-    for mismatch in [candidate, laws, proof, bounty, checker, wrong_author] {
-        rejected(demo.record(mismatch, true), EscrowError::ReceiptMismatch);
-        assert_eq!(demo.balances(), locked);
-        assert!(!demo.is_paid());
-    }
-    println!("MISMATCHED RECEIPTS    rejected; escrow and author balances unchanged");
-
     rejected(
-        demo.record(demo.receipt.clone(), false),
-        EscrowError::WrongVerifier,
+        demo.claim(original, author),
+        EscrowError::MissingVerification,
     );
+    let record = demo.record_instruction(original);
+    rejected(
+        send(&mut demo.svm, &demo.relayer, vec![record]),
+        EscrowError::MissingEd25519Instruction,
+    );
+    for target in [swapped, other_author, revised_proof] {
+        rejected(
+            demo.record(target, verifier, signature, message),
+            EscrowError::ReceiptMismatch,
+        );
+        assert_eq!(demo.balances(), locked);
+    }
+    println!("BEND-REJECTED CODE    rejected swapped code, distinct author, and different proof");
+    let mut forged = signature;
+    forged[0] ^= 1;
+    assert!(demo.record(original, verifier, forged, message).is_err());
+    assert!(demo.state() == BountyState::Open);
     assert_eq!(demo.balances(), locked);
-    rejected(demo.claim(), EscrowError::MissingVerification);
 
-    demo.record(demo.receipt.clone(), true).unwrap();
-    assert!(
-        demo.claim_to(demo.relayer.pubkey()).is_err(),
-        "an accepted receipt cannot redirect the payout"
+    assert_ne!(demo.relayer.pubkey(), verifier);
+    let record_signature = demo
+        .record(original, verifier, signature, message)
+        .expect("permissionless receipt relay");
+    println!(
+        "RECEIPT RELAYED       {} by {}",
+        record_signature,
+        demo.relayer.pubkey()
     );
-    assert_eq!(demo.balances(), locked);
-    let signature = demo.claim().unwrap();
+    assert!(demo.state() == BountyState::Verified);
+    let wrong_author = demo.relayer.pubkey();
+    assert!(demo.claim(original, wrong_author).is_err());
+    demo.svm.warp_to_slot(demo.receipt.deadline_slot);
+    rejected(demo.refund(), EscrowError::BountyClosed);
+
+    let payout = demo.claim(original, author).unwrap();
     let paid = (locked.0 - PAYOUT, locked.1 + PAYOUT);
     assert_eq!(demo.balances(), paid);
-    assert!(demo.is_paid());
-    println!(
-        "VERIFIED SUBMISSION   {PAYOUT} lamports paid to {}; {locked:?} -> {paid:?}",
-        demo.receipt.author
-    );
-    println!("LITESVM PAYOUT SIGNATURE {signature}");
-
-    rejected(demo.claim(), EscrowError::AlreadyPaid);
-    if let Some(submission) = mutant {
-        rejected(
-            demo.claim_from(submission, demo.receipt.author),
-            EscrowError::AlreadyPaid,
-        );
-    }
+    assert!(demo.state() == BountyState::Paid);
+    println!("VERIFIED SUBMISSION   {PAYOUT} lamports paid to {author}; {locked:?} -> {paid:?}");
+    println!("LITESVM PAYOUT SIGNATURE {payout}");
+    rejected(demo.claim(original, author), EscrowError::AlreadyPaid);
     assert_eq!(demo.balances(), paid);
     println!("REPLAYED CLAIM         rejected; escrow and author balances unchanged");
 }
 
 #[test]
-fn settlement_checks_authorized_receipt_and_binds_the_exact_submission() {
-    let demo = Scenario::open_and_submit(
-        Digests {
-            laws: [2; 32],
-            checker: [3; 32],
-            candidate: [4; 32],
-            proof: [5; 32],
-        },
-        BOUNTY_ID,
-        Keypair::new(),
-        Keypair::new(),
+fn settlement_checks_native_ed25519_and_binds_the_exact_submission() {
+    let funder = Keypair::new();
+    let author = Keypair::new();
+    let verifier = Keypair::new();
+    let receipt = synthetic(&funder, &author);
+    let message = receipt.signing_bytes().unwrap();
+    let signature: [u8; 64] = verifier.sign_message(&message).into();
+    let mut demo = Scenario::open_and_submit(funder, author, verifier.pubkey(), receipt);
+    let wrong = Keypair::new();
+    rejected(
+        demo.record(
+            demo.submission,
+            wrong.pubkey(),
+            wrong.sign_message(&message).into(),
+            &message,
+        ),
+        EscrowError::WrongVerifier,
     );
-    assert_payout(demo, None);
+    assert_payout(demo, signature, &message, [21; 32]);
 }
 
-fn orchestration_value(key: &str) -> [u8; 32] {
-    let hex = std::env::var(key).unwrap_or_else(|_| panic!("required {key}"));
-    parse_hex(key, &hex)
+#[test]
+fn only_funder_refunds_expired_unverified_bounty_once() {
+    let funder = Keypair::new();
+    let author = Keypair::new();
+    let verifier = Keypair::new();
+    let receipt = synthetic(&funder, &author);
+    let message = receipt.signing_bytes().unwrap();
+    let signature: [u8; 64] = verifier.sign_message(&message).into();
+    let mut demo = Scenario::open_and_submit(funder, author, verifier.pubkey(), receipt);
+    let locked = demo.balances();
+    rejected(demo.refund(), EscrowError::RefundTooEarly);
+    demo.svm.warp_to_slot(DEADLINE);
+    assert!(send(
+        &mut demo.svm,
+        &demo.relayer,
+        vec![escrow(
+            instruction::Refund {},
+            accounts::Refund {
+                bounty: demo.bounty,
+                funder: demo.relayer.pubkey()
+            }
+        )],
+    )
+    .is_err());
+    rejected(
+        demo.record(demo.submission, verifier.pubkey(), signature, &message),
+        EscrowError::BountyExpired,
+    );
+    assert_eq!(demo.balances(), locked);
+    let funder_balance = demo.balance(&demo.funder.pubkey());
+    demo.refund().unwrap();
+    assert_eq!(demo.balances(), (locked.0 - PAYOUT, locked.1));
+    assert_eq!(
+        demo.balance(&demo.funder.pubkey()),
+        funder_balance + PAYOUT - 5_000
+    );
+    assert!(demo.state() == BountyState::Refunded);
+    rejected(demo.refund(), EscrowError::BountyClosed);
+    assert_eq!(demo.balances(), (locked.0 - PAYOUT, locked.1));
 }
 
-fn parse_hex(key: &str, hex: &str) -> [u8; 32] {
-    assert_eq!(hex.len(), 64, "{key} length");
+fn parse_hex<const N: usize>(key: &str, hex: &str) -> [u8; N] {
+    assert_eq!(hex.len(), N * 2, "{key} length");
     assert!(
         hex.bytes()
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)),
@@ -364,12 +432,20 @@ fn parse_hex(key: &str, hex: &str) -> [u8; 32] {
     std::array::from_fn(|i| u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).unwrap())
 }
 
+fn orchestration_value<const N: usize>(key: &str) -> [u8; N] {
+    parse_hex(
+        key,
+        &std::env::var(key).unwrap_or_else(|_| panic!("required {key}")),
+    )
+}
+
 #[test]
 #[ignore = "must be run by the verifier orchestrator with a current successful Bend result"]
 fn pay_bend_verified_submission() {
+    let program = speed_limiter_escrow::id();
     assert_eq!(
-        speed_limiter_escrow::id().to_string(),
-        std::env::var("BEND_ESCROW_PROGRAM").expect("expected program id")
+        program.to_string(),
+        std::env::var("BEND_ESCROW_PROGRAM").unwrap()
     );
     let mut keys = String::new();
     std::io::stdin()
@@ -379,37 +455,45 @@ fn pay_bend_verified_submission() {
     let mut lines = keys.lines();
     let author =
         Keypair::new_from_array(parse_hex("author seed", lines.next().expect("author seed")));
-    let verifier = Keypair::new_from_array(parse_hex(
-        "verifier seed",
-        lines.next().expect("verifier seed"),
-    ));
-    assert!(lines.next().is_none(), "unexpected key input");
+    let funder =
+        Keypair::new_from_array(parse_hex("funder seed", lines.next().expect("funder seed")));
+    assert!(lines.next().is_none(), "unexpected verifier key input");
     assert_eq!(
         author.pubkey().to_bytes(),
         orchestration_value("BEND_ESCROW_AUTHOR")
     );
+    let verifier = Pubkey::new_from_array(orchestration_value("BEND_ESCROW_VERIFIER"));
+    let receipt = ReceiptMessage {
+        program,
+        funder: funder.pubkey(),
+        bounty_id: orchestration_value("BEND_ESCROW_BOUNTY_ID"),
+        policy_digest: orchestration_value("BEND_ESCROW_POLICY"),
+        author: author.pubkey(),
+        law_digest: orchestration_value("BEND_ESCROW_LAWS"),
+        checker_digest: orchestration_value("BEND_ESCROW_CHECKER"),
+        candidate_digest: orchestration_value("BEND_ESCROW_CANDIDATE"),
+        proof_digest: orchestration_value("BEND_ESCROW_PROOF"),
+        deadline_slot: std::env::var("BEND_ESCROW_DEADLINE")
+            .unwrap()
+            .parse()
+            .unwrap(),
+    };
+    let message = std::env::var("BEND_ESCROW_ED25519_MESSAGE").unwrap();
+    let rust_message = receipt.signing_bytes().unwrap();
+    let rust_hex: String = rust_message
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
     assert_eq!(
-        verifier.pubkey().to_bytes(),
-        orchestration_value("BEND_ESCROW_VERIFIER")
+        message, rust_hex,
+        "JavaScript and Borsh must produce identical receipt bytes"
     );
-    println!(
-        "BEND AUTHOR {} | VERIFIER {}",
-        author.pubkey(),
-        verifier.pubkey()
-    );
-    let demo = Scenario::open_and_submit(
-        Digests {
-            laws: orchestration_value("BEND_ESCROW_LAWS"),
-            checker: orchestration_value("BEND_ESCROW_CHECKER"),
-            candidate: orchestration_value("BEND_ESCROW_CANDIDATE"),
-            proof: orchestration_value("BEND_ESCROW_PROOF"),
-        },
-        orchestration_value("BEND_ESCROW_BOUNTY_ID"),
-        author,
-        verifier,
-    );
+    println!("BEND AUTHOR {} | VERIFIER {}", author.pubkey(), verifier);
+    let demo = Scenario::open_and_submit(funder, author, verifier, receipt);
     assert_payout(
         demo,
-        Some(orchestration_value("BEND_ESCROW_REJECTED_CANDIDATE")),
+        orchestration_value("BEND_ESCROW_ED25519_SIGNATURE"),
+        &rust_message,
+        orchestration_value("BEND_ESCROW_REJECTED_CANDIDATE"),
     );
 }

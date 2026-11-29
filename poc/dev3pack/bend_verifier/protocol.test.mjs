@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { generateKeyPairSync } from 'node:crypto';
 import { mkdtempSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { attest, files, lawsDigest, loadBundle, publicId, readRegular, readSigningKey, replay, signSubmission, verifyReceipt } from './protocol.mjs';
 
 function example() {
@@ -14,7 +16,7 @@ function example() {
   const policy = {
     network: 'litesvm', program: 'J4yy55LisaE1tdVpVib57K43cr7mHzb95KBkgk4izt8N',
     bounty: 'b'.repeat(64), lawsDigest: lawsDigest(artifacts), checkerDigest: checker.digest,
-    verifier: publicId(verifier.publicKey),
+    funder: publicId(author.publicKey), verifier: publicId(verifier.publicKey), deadlineSlot: '500',
   };
   return { policy, bundle: { artifacts, submission: signSubmission(policy, artifacts, author.privateKey) }, checker, author, verifier };
 }
@@ -23,7 +25,7 @@ test('public replay reproduces the signed receipt without a private key', () => 
   const { policy, bundle, checker, verifier } = example();
   const checked = replay(policy, bundle, checker);
   assert.deepEqual(replay(policy, bundle, checker), checked);
-  const receipt = attest(policy, bundle, checker, verifier.privateKey);
+  const receipt = attest(policy, bundle, checker, () => verifier.privateKey);
   verifyReceipt(policy, checked, receipt);
   assert.throws(() => verifyReceipt(policy, checked, { ...receipt, verdict: 'failed' }), /Receipt does not match/);
 });
@@ -52,8 +54,19 @@ test('the bounty policy binds the specification filename even when the bytes mat
 test('a rejected proof and an unauthorized signer produce no receipt', () => {
   const { policy, bundle, checker, author, verifier } = example();
   checker.check = () => 'SOME PROOFS FAIL';
-  assert.throws(() => attest(policy, bundle, checker, verifier.privateKey), /No positive/);
-  assert.throws(() => attest(policy, bundle, checker, author.privateKey), /not the authorized verifier/);
+  assert.throws(() => attest(policy, bundle, checker, () => assert.fail('Signing key opened before proof validation')), /No positive/);
+  checker.check = () => 'ALL PROOFS CHECK';
+  assert.throws(() => attest(policy, bundle, checker, () => author.privateKey), /not the authorized verifier/);
+});
+
+test('attest CLI requires sandbox execution even for a trusted replay bundle', () => {
+  const cli = fileURLToPath(new URL('verify.mjs', import.meta.url));
+  const result = spawnSync(process.execPath, [
+    cli, 'attest', '--policy', 'policy.json', '--bundle', 'bundle',
+    '--bend', 'bend', '--bendtt', 'bendtt', '--signer', 'unopened.pem', '--trusted-local-fixtures',
+  ], { encoding: 'utf8' });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /Usage:.*--bubblewrap/);
 });
 
 test('bundle reader loads exact bytes and refuses a file over the configured limit', () => {

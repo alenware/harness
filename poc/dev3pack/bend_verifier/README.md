@@ -1,6 +1,6 @@
 # Single-signer Bend verifier
 
-The buyer publishes the bounty policy. The author signs the digests of their code and proof against that policy. BendTT checks the exact files. The authorized verifier signs a receipt only after the checker accepts. This component is the proof-gated Dev3pack path in the Harness repository. The shared contract is under discussion after [PR #22](https://github.com/alenware/harness/pull/22) reverted [PR #16](https://github.com/alenware/harness/pull/16).
+The buyer publishes the bounty policy. The author signs the digests of their code and proof against that policy. BendTT checks the exact files. The authorized verifier signs a receipt after the checker accepts. A relayer can register the signed receipt without the verifier's private key. This is the isolated Solana proof-of-concept. The shared contract is under discussion after [PR #22](https://github.com/alenware/harness/pull/22) reverted [PR #16](https://github.com/alenware/harness/pull/16).
 
 ## Replay without keys
 
@@ -10,14 +10,23 @@ The four files are `CANDIDATE.bend`, `PROOF.bend`, `LAWS.bend`, and exactly one 
 
 ```sh
 node verify.mjs replay --policy replay/bounty-policy.json --bundle replay/bundle \
-  --receipt replay/receipt.json --bend /path/to/bend/bin/bend --bendtt /path/to/bendtt
+  --receipt replay/receipt.json --bend /path/to/bend/bin/bend --bendtt /path/to/bendtt \
+  --bubblewrap /usr/bin/bwrap
 ```
 
-The replay checks the signed delivery, enforces the policy digests, runs `PROOF.bend --verdict`, and checks the receipt when supplied. It prints the same policy and submission digests and `ALL PROOFS CHECK`. To issue a receipt, replace `replay` with `attest` and `--receipt` with `--signer /secure/path/to/ed25519.pem`. The key must correspond to the buyer’s authorized public key. The author can create `submission.json` with `signSubmission(policy, artifacts, privateKey)` in `protocol.mjs`.
+The replay checks the signed delivery, enforces the policy digests, runs `PROOF.bend --verdict`, and checks the receipt when supplied. It prints the policy and submission digests, the Borsh message in base64, and `ALL PROOFS CHECK`. For untrusted artifacts use `--bubblewrap /usr/bin/bwrap` on Linux. To issue a receipt, use `attest` with `--bubblewrap /usr/bin/bwrap --signer /secure/path/to/ed25519.pem` in place of `--receipt`. The CLI loads that key only after the checker passes. The author can create `submission.json` with `signSubmission(policy, artifacts, privateKey)` in `protocol.mjs`.
 
-Toolchain policies pin the actual bytes, including the Bend executable or Bun and its Bend source files, Base, and the compiled kernel. To replay the Windows evidence, use Bun 1.4.4 with the original Bend v2.0.40 source plus `windows-import-paths.patch`. Supply `--bend /path/to/bun.exe --bend-entry /path/to/bend2/main.ts --bendtt /path/to/bendtt.exe` and use the checked kernel built from the official same-tag `bendtt.lean` with Lean 4.34.0. Match the policy's checker digest. A Linux binary is suitable for a new policy that commits to that Linux toolchain.
+The checker digest pins the launcher, Base, Bend source files when using Bun, the kernel, the wrapper modules and the verdict command arguments. To replay the trusted Windows evidence, use Bun 1.4.4 with the original Bend v2.0.40 source plus `windows-import-paths.patch`. Use `--trusted-local-fixtures` in place of `--bubblewrap` with `--bend /path/to/bun.exe --bend-entry /path/to/bend2/main.ts --bendtt /path/to/bendtt.exe` and the kernel built from the official same-tag `bendtt.lean` with Lean 4.34.0. The trust flag is available only for replay. A new policy can commit to a Linux toolchain. Use the earlier commit for archived v1 policies and receipts.
 
-Execute submissions from external authors in a worker isolated from credentials and the network. The CLI limits artifact size, admits the fixed four-file import graph, stages a private copy, bounds checker output and time, and avoids giving the checker the private signing key. The CLI itself provides file and import validation. Host process isolation is an operator responsibility.
+The Linux Bubblewrap path uses separate namespaces and an empty filesystem root with read-only toolchain and system library mounts. It mounts the staged submission and a temporary home. Use a trusted, dedicated toolchain directory and a host with unprivileged user namespaces enabled. The CLI bounds input size, checker time and output.
+
+## Solana receipt v2
+
+The buyer opens the bounty with the policy digest, laws and checker digests, verifier public key and a future `deadline_slot`. The policy also names the funder and commits its network and program. The author signs `submit` on Solana as well as the off-chain manifest. The submission PDA includes both candidate and proof digests, allowing the same author to submit a revised proof before the deadline.
+
+The signed message is the ASCII prefix `dev3pack/bend-receipt/v2` followed by a fixed-width Borsh struct. In order it contains the program ID, funder public key, bounty ID, policy digest, author public key, laws digest, checker digest, candidate digest, proof digest, and an unsigned 64-bit little-endian deadline slot. Keys and digests occupy 32 bytes each. The program reconstructs these bytes from its accounts.
+
+A relayer submits the Solana Ed25519 instruction with the verifier key, receipt signature and reconstructed message, followed immediately by `record_verification`. On acceptance the escrow locks the winner. Any relayer can then call `finalize_and_pay` to pay only the recorded author once. If the deadline arrives with no accepted receipt, only the funder can refund the amount once. A recorded winner can claim after the deadline.
 
 ## Local acceptance
 
@@ -29,10 +38,12 @@ node --test checker.test.mjs protocol.test.mjs
 
 Build the isolated escrow with Agave 3.1.10 and platform-tools v1.52. Its simulation address is distinct from the shared Harness escrow. Use the audited isolated `Cargo.lock`.
 
+The LiteSVM dev dependency enables the native Agave precompiles. On Windows MSVC, OpenSSL builds from the locked source and needs a Windows-native Perl. Set `OPENSSL_SRC_PERL` to its executable if the default Perl on PATH is the copy bundled with Git.
+
 ```sh
 cd escrow
 cargo build-sbf --manifest-path Cargo.toml --tools-version v1.52 --sbf-out-dir target/deploy -- --locked
 cargo test --locked --test payout -- --nocapture
 ```
 
-Then run `demo.mjs` from this component with `--out` pointing to a new directory, the same checker options as replay, and `--litesvm-test` pointing to the `payout` executable printed by Cargo. It creates an ephemeral author and verifier, attests a real proof, and runs the public replay twice in separate processes. It rejects changed bytes with the old signature and rejects a newly signed mutated candidate with the old proof. It submits both candidates to the same simulated bounty using the same author. LiteSVM authenticates the authorized verifier's transaction and checks the exact delivery fields before one payment. The detached JSON receipt is for independent verification. The demo sends ephemeral test seeds through a pipe to the test process and writes only public evidence.
+Then run `demo.mjs` with a new `--out` directory, the same checker options as replay, and `--litesvm-test` pointing to the `payout` executable. Use `--fixtures DIR --rejected-candidate FILE` to test the exact #23 submission and its alternate candidate. The demo uses ephemeral test identities and public evidence. The LiteSVM process gets the signature and message while the verifier's private key stays in the JavaScript process. It uses the native Solana Ed25519 precompile to register the receipt with a distinct fee payer and checks payout, rejection of another author or proof, and replays. Separate tests cover expiry and the buyer's refund.
