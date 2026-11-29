@@ -221,7 +221,7 @@ image_digest ‖ rule_set_digest ‖ required_gates_mask)`: 14 ASCII bytes, six 
 
 ## 7. What differs between the two variants
 
-**Not decided here**: it depends on the compute measurement of phase 0. Sections 3, 4 and 5 and all layouts are the same in both.
+**Chosen: CPI, provisionally.** The phase 0 measurement ([#18](https://github.com/alenware/harness/pull/18)) gave about 2,530 CU for a minimal CPI dispute, 1.27% of 200,000; it is re-measured on the full `challenge_counterexample` in phase 1. Sections 3, 4 and 5 and all layouts are the same in both.
 
 | Topic | Candidate as a separate program (CPI) | Candidate compiled into the escrow program |
 |---|---|---|
