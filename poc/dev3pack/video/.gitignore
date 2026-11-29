@@ -1,0 +1,5 @@
+# Renders and source clips stay out of git; montar.py rebuilds them.
+montaje-*.mp4
+*.m4a
+higgsfield/
+__pycache__/

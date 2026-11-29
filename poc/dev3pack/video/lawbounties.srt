@@ -1,0 +1,119 @@
+1
+00:00:00,000 --> 00:00:04,850
+AI agents now write more code than anyone can review.
+
+2
+00:00:05,000 --> 00:00:09,850
+Companies ship it anyway: into payments, infrastructure, even robots.
+
+3
+00:00:10,000 --> 00:00:15,350
+And when it breaks, there's no clear record of who checked it, or how.
+
+4
+00:00:15,500 --> 00:00:20,850
+Today you pay for code on someone's word: whoever ran the tests says it passed.
+
+5
+00:00:21,000 --> 00:00:26,850
+LawBounties changes that. Buyers freeze laws, authors prove their code obeys them, and Solana pays.
+
+6
+00:00:27,000 --> 00:00:31,350
+The buyer doesn't write tests. They freeze laws.
+
+7
+00:00:31,500 --> 00:00:38,850
+Eleven of them, written in Bend: the speed limit, the step per tick, never moving away from the target.
+
+8
+00:00:39,000 --> 00:00:45,850
+Their fingerprint goes into the bounty. The reward: two SOL.
+
+9
+00:00:46,000 --> 00:00:50,350
+An AI agent writes the code under Harness, our test harness:
+
+10
+00:00:50,500 --> 00:00:56,850
+protected files, hidden tests, strict types, Hypothesis properties and fuzzing.
+
+11
+00:00:57,000 --> 00:01:05,850
+Hypothesis finds the bug: zero, minus two. The agent fixes it, and all five gates pass.
+
+12
+00:01:06,000 --> 00:01:10,350
+Opening the bounty locks two SOL in a Solana escrow,
+
+13
+00:01:10,500 --> 00:01:14,850
+bound to the laws, the checker and the verifier's key.
+
+14
+00:01:15,000 --> 00:01:19,850
+Nobody can change them. Not even the buyer.
+
+15
+00:01:20,000 --> 00:01:26,850
+Tests find bugs. They can't prove there are none. So the author delivers a proof:
+
+16
+00:01:27,000 --> 00:01:31,850
+one proof per law, checked by BendTT, Bend's proof kernel.
+
+17
+00:01:32,000 --> 00:01:35,850
+Eleven laws. All proofs check.
+
+18
+00:01:36,000 --> 00:01:41,850
+The author signs the delivery with their own key.
+
+19
+00:01:42,000 --> 00:01:45,350
+Bad code can't get through.
+
+20
+00:01:45,500 --> 00:01:53,350
+The planted candidate fails: at zero, minus two, it answers plus one. There is no proof for it.
+
+21
+00:01:53,500 --> 00:01:59,850
+Swapped limits fail. So does a proof that leaves one law open.
+
+22
+00:02:00,000 --> 00:02:06,350
+A verifier replays the exact files, and only then signs a receipt:
+
+23
+00:02:06,500 --> 00:02:15,850
+320 bytes naming the bounty, the author, the laws and the proof.
+
+24
+00:02:16,000 --> 00:02:21,850
+On Solana, the escrow checks that signature with the native Ed25519 program.
+
+25
+00:02:22,000 --> 00:02:28,350
+It rejects other code, another author, another proof and a forged signature.
+
+26
+00:02:28,500 --> 00:02:32,350
+Anyone can relay the right receipt,
+
+27
+00:02:32,500 --> 00:02:38,850
+and the author is paid two SOL. Exactly once.
+
+28
+00:02:39,000 --> 00:02:43,850
+Tests find the bugs. Proofs release the payment.
+
+29
+00:02:44,000 --> 00:02:49,850
+Frozen laws. Proven code. Paid on Solana.
+
+30
+00:02:50,000 --> 00:02:53,850
+LawBounties: pay for code that proves it obeys.
