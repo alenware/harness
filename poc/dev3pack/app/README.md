@@ -24,7 +24,7 @@ Then open <http://127.0.0.1:8770>.
 | `#/bounty/<id>` | Rules, candidates, escrow steps and the activity log of one bounty |
 | `#/disputes` | Counterexamples, upheld and rejected |
 | `#/leaderboard/challengers`, `#/leaderboard/runners` | Rankings |
-| `#/devnet`, `#/devnet/<address>` | Bend escrow actions and on-chain bounty status |
+| `#/devnet`, `#/devnet/<address>` | Bend escrow actions and on-chain bounty status, including a payout report for the featured completed bounty |
 
 "Open a bounty" lets you pick a task by area (for example Billing or Sales) and
 tick which rules to lock. The choice does not change any account shown.

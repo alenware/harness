@@ -219,6 +219,7 @@ th[aria-sort="descending"] .sort-btn::after{border-top:4px solid var(--pink)}
 
 /* stepper */
 .stepper{list-style:none;margin:0;padding:18px 22px 20px;display:grid;grid-template-columns:repeat(5,1fr);border-top:1px solid var(--line)}
+.bend-stepper{grid-template-columns:repeat(4,minmax(0,1fr))}
 .stepper li{position:relative;text-align:center;font-size:12.5px;color:var(--muted);font-weight:500;padding:0 4px}
 .stepper li::before{content:"";position:absolute;top:13px;left:-50%;width:100%;height:2px;background:var(--line);z-index:0}
 .stepper li:first-child::before{display:none}
@@ -515,7 +516,8 @@ footer.foot b{color:var(--ink);font-weight:800;letter-spacing:-.02em}
 <footer class="foot">
   <div class="wrap">
     <span><b>LawBounty</b> &nbsp;Pay for code without trusting whoever judges it.</span>
-    <span>Gates run off-chain. On-chain, a dispute checks one rule against one input.</span>
+    <span data-demo-only>Gates run off-chain. On-chain, a dispute checks one rule against one input.</span>
+    <span data-devnet-only>Bend proofs are checked off-chain. The escrow verifies both signed receipts before payout.</span>
   </div>
 </footer>
 
@@ -937,9 +939,20 @@ function tagsHtml(b, baseFilters = {}, collapse = false) {
     '" aria-expanded="' + open + '" aria-controls="tags-' + b.id + '">' + (open ? "Show less" : "+" + rest.length + " more") + "</button>";
 }
 
+const LIVE_BEND_BOUNTY = {
+  address:"8ixvt7jwNDBUC6Er6Af45r7NHd3DzyozcPcaeySNfa9z",
+  title:"Verify a speed limiter in Bend",
+  submission:"GbB6nSfK8hz2hYsFD29EaEm4M5zAGEyBRnHcyQAsGvdh",
+  activity:[
+    ["Bounty opened",527508004,"2THECpJMfvP5noZXzndowHKRCNHgRYX1sRHXCBuvs8WppxhKuQffmEPrmnxCiX8VLgpooXiCjpjtsjH1ddcTbVUm"],
+    ["Proof submitted",527508309,"pFVDjnXwyWT2RWEZRFcxVb2SxDqqHVbqS7AAkPgaE2ftUBEvZGbyYLf1DAZ2jukqq6GGo8qSUKGiaw8WFUxMseh"],
+    ["Receipts registered and author paid",527508720,"2K3H9vTKbGjdZocgbmtEizQnefLMUj2txVewZSQhVSRva4aLRa2HXsxaBvZdMRUwX6gdKdzNXioD8A2xSVhHJ4in"],
+  ],
+};
+
 function viewBounties() {
-  const featured = '8ixvt7jwNDBUC6Er6Af45r7NHd3DzyozcPcaeySNfa9z';
-  const featuredLink = '#/devnet/' + featured;
+  const featured = LIVE_BEND_BOUNTY;
+  const featuredLink = '#/devnet/' + featured.address;
   const locked = BOUNTIES.filter((b) => b.state !== "paid").reduce((s, b) => s + b.reward, 0);
   const bonds = BOUNTIES.filter((b) => b.state === "window").reduce((s, b) => s + b.bond, 0);
   const paid = BOUNTIES.filter((b) => b.state === "paid").reduce((s, b) => s + b.reward, 0);
@@ -948,11 +961,14 @@ function viewBounties() {
     '<div class="page-head"><div><h1 tabindex="-1">Bounties</h1><p>Browse the live Devnet bounty and the marketplace prototypes.</p></div>' +
     '<button type="button" class="btn btn-pink" data-action="open_bounty">Preview opening a bounty</button></div>' +
     '<section class="card" aria-labelledby="featured-bounty-title"><div class="card-h"><h2 id="featured-bounty-title">Devnet bounty</h2></div>' +
-      '<table class="tbl stack"><thead><tr><th scope="col">Bounty</th><th scope="col">Status</th><th scope="col" class="num">Reward</th><th scope="col"><span class="sr">Action</span></th></tr></thead>' +
-      '<tbody><tr data-featured-bounty="' + featured + '"><td class="first" data-label="Bounty"><a class="b-title" href="' + featuredLink + '">Verify a speed limiter in Bend</a></td>' +
-      '<td data-label="Status"><span class="sub" role="status" data-featured-state>Reading Devnet…</span></td>' +
+      '<table class="tbl stack bounty-table"><colgroup><col><col class="col-buyer"><col class="col-reward"><col class="col-bond"><col class="col-window"><col class="col-state"><col class="col-action"></colgroup>' +
+      '<thead><tr><th scope="col">Bounty</th><th scope="col">Buyer</th><th scope="col" class="num">Reward</th><th scope="col">Proof</th><th scope="col">Verifiers</th><th scope="col">State</th><th scope="col"><span class="sr">Action</span></th></tr></thead>' +
+      '<tbody><tr data-featured-bounty="' + featured.address + '"><td class="first" data-label="Bounty"><span class="b-title">' + featured.title + '</span><div class="b-meta"><span class="b-id">' + short(featured.address,6,4) + '</span><span class="fn">speed-limiter</span><span class="tag">Bend</span></div></td>' +
+      '<td data-label="Buyer"><span class="addr" data-featured-funder>—</span></td>' +
       '<td class="num" data-label="Reward"><span class="sol" data-featured-amount>—</span></td>' +
-      '<td class="cta"><a class="btn btn-line btn-sm" href="' + featuredLink + '">View bounty</a></td></tr></tbody></table></section>' +
+      '<td data-label="Proof">Bend</td><td data-label="Verifiers" data-featured-threshold>—</td>' +
+      '<td data-label="State"><span class="sub" role="status" data-featured-state>Reading Devnet…</span></td>' +
+      '<td class="cta"><a class="btn btn-pink btn-sm" href="' + featuredLink + '">View bounty</a></td></tr></tbody></table></section>' +
     '<section class="prototype-bounties" aria-labelledby="prototype-bounties-title"><h2 id="prototype-bounties-title">Prototype bounties</h2>' +
     '<dl class="card stats">' +
       '<div class="stat"><dt>Locked in escrow</dt><dd>' + sol(locked) + "</dd></div>" +
@@ -1623,10 +1639,12 @@ function route(force) {
     main.innerHTML = '<div class="page wrap"><p role="status">Loading the devnet escrow…</p></div>';
     const routeHash = location.hash;
     const focusPage = currentRoute && key !== currentRoute;
+    const params = new URLSearchParams(query);
+    const report = parts[1] === LIVE_BEND_BOUNTY.address && !params.get("demo") && !params.get("settle") ? LIVE_BEND_BOUNTY : null;
     window.lawbountyDevnetReady.then(({render}) => {
       if (location.hash !== routeHash) return;
       render(main, () => walletAccount && activeWallet ? {wallet:activeWallet, account:walletAccount} : null,
-        () => walletButton.click(), parts[1], query);
+        () => walletButton.click(), parts[1], query, report);
       if (focusPage) {
         window.scrollTo(0, 0);
         main.querySelector("h1").focus({preventScroll:true});
@@ -1636,9 +1654,9 @@ function route(force) {
         main.innerHTML = '<div class="page wrap"><p role="status">The devnet escrow could not be loaded. Reload and try again.</p></div>';
       }
     });
-    document.title = "Devnet · LawBounty";
+    document.title = (report?.title || "Devnet") + " · LawBounty";
     document.querySelectorAll("[data-nav]").forEach((link) => {
-      if (link.dataset.nav === "devnet") link.setAttribute("aria-current", "page");
+      if (link.dataset.nav === (report ? "bounties" : "devnet")) link.setAttribute("aria-current", "page");
       else link.removeAttribute("aria-current");
     });
     currentRoute = key;

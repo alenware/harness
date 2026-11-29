@@ -4,6 +4,7 @@ window.lawbountyDevnetReady = (async () => {
   const api = await window.lawbountyEscrowReady;
   const maxProofBytes = 128 * 1024;
   let pending = false;
+  const shorten = (value, start, end) => value.slice(0,start) + "…" + value.slice(-end);
   const explorer = (type, value) => "https://explorer.solana.com/" + type + "/" + encodeURIComponent(value) + "?cluster=devnet";
   const download = (name, value) => {
     const link = document.createElement("a");
@@ -41,9 +42,105 @@ window.lawbountyDevnetReady = (async () => {
       state.className = bountyStateClass(bounty.state);
       state.textContent = bounty.state;
       row.querySelector("[data-featured-amount]").textContent = showAmount(bounty.amount) + " SOL";
+      const funder = row.querySelector("[data-featured-funder]");
+      funder.textContent = shorten(bounty.funder,6,4);
+      funder.title = bounty.funder;
+      row.querySelector("[data-featured-threshold]").textContent = `${bounty.threshold} of ${bounty.verifiers.length}`;
     } catch {
       state.textContent = "Devnet status unavailable";
     }
+  }
+  function renderPaidReport(main, featured) {
+    const steps = ["Bounty opened", "Proof submitted", "Receipts verified", "Paid"];
+    main.innerHTML = `
+      <section class="page wrap devnet-page" aria-labelledby="bend-report-title">
+        <nav class="crumbs" aria-label="Breadcrumb"><a href="#/bounties">Bounties</a> / <span>${shorten(featured.address,6,4)}</span></nav>
+        <section class="card">
+          <div class="report-head" data-live-summary><div>
+            <div class="rh-top"><span class="sub" role="status" data-live-state>Reading Devnet…</span></div>
+            <h1 id="bend-report-title" tabindex="-1">${featured.title}</h1>
+            <div class="b-meta"><span class="rh-id">${shorten(featured.address,6,4)}</span><span class="fn">speed-limiter</span><span class="tag">Solana Devnet</span></div>
+            <div class="meta"><span>Buyer <a class="addr" data-bend-funder></a></span><span>Verification <b data-bend-quorum></b></span></div>
+          </div><div class="reward-box"><div class="lbl">Reward</div><span class="sol xl"><svg class="sol-g" aria-hidden="true" focusable="false"><use href="#solg"></use></svg><span data-live-reward>—</span><span class="sol-u">SOL</span></span></div></div>
+          <ol class="stepper bend-stepper" aria-label="Escrow progress" data-bend-steps hidden>${steps.map((label,index) =>
+            `<li ${index === 3 ? 'class="cur" aria-current="step"' : 'class="done"'}><span class="n" aria-hidden="true">${index === 3 ? "4" : "✓"}</span>${label}</li>`).join("")}</ol>
+        </section>
+        <div class="detail" data-bend-details hidden>
+          <div class="maincol">
+            <section class="card" aria-labelledby="bend-candidate-title">
+              <div class="card-h"><h2 id="bend-candidate-title">Candidate</h2><span class="pill p-green">Verified</span></div>
+              <dl class="kv">
+                <dt>Submission</dt><dd><a data-bend-submission target="_blank" rel="noopener noreferrer"></a></dd>
+                <dt>Author</dt><dd><a data-bend-author target="_blank" rel="noopener noreferrer"></a></dd>
+                <dt>Candidate digest</dt><dd data-bend-candidate></dd>
+                <dt>Proof digest</dt><dd data-bend-proof></dd>
+              </dl>
+              <p class="offchain">The escrow accepted two signed receipts for this Bend proof.</p>
+            </section>
+            <section class="card" aria-labelledby="bend-digests-title">
+              <div class="card-h"><h2 id="bend-digests-title">Digests locked at open</h2><span class="sub">SHA-256</span></div>
+              <dl class="kv"><dt>Policy</dt><dd data-bend-policy></dd><dt>Laws</dt><dd data-bend-laws></dd><dt>Checker</dt><dd data-bend-checker></dd></dl>
+            </section>
+            <section class="card" aria-labelledby="bend-activity-title">
+              <div class="card-h"><h2 id="bend-activity-title">Activity</h2><span class="sub">${featured.activity.length} transactions</span></div>
+              <ol class="tl">${featured.activity.map(([label,slot,signature]) =>
+                `<li><span class="av prog" aria-hidden="true">✓</span><div class="ev-h"><b>${label}</b></div>
+                <div class="ev-f"><span>Slot ${slot}</span><a href="${explorer("tx", signature)}" target="_blank" rel="noopener noreferrer">View transaction</a></div></li>`).join("")}</ol>
+            </section>
+          </div>
+          <aside class="side" aria-label="Escrow and verification">
+            <section class="card panel" aria-labelledby="bend-escrow-title">
+              <div class="card-h"><h2 id="bend-escrow-title">Escrow</h2><span class="pill p-green">Paid</span></div>
+              <div class="esc-row"><div class="top"><span>Reward paid</span><span class="sol lg" data-bend-total></span></div>
+                <p><a data-bend-payout target="_blank" rel="noopener noreferrer">View payout transaction</a></p></div>
+              <div class="card-b devnet-body"><a class="btn btn-line btn-block" data-live-bounty href="${explorer("address",featured.address)}" target="_blank" rel="noopener noreferrer">Bounty in Explorer</a>
+                <button type="button" class="btn btn-line btn-block" data-bend-download>Download public policy</button><p class="sub" role="status" data-bend-download-status></p></div>
+            </section>
+            <section class="card panel" aria-labelledby="bend-verified-title">
+              <div class="card-h"><h2 id="bend-verified-title">Verifiers</h2></div>
+              <dl class="kv"><dt>First verifier</dt><dd><a data-bend-verifier-first></a></dd><dt>Second verifier</dt><dd><a data-bend-verifier-second></a></dd></dl>
+            </section>
+          </aside>
+        </div>
+      </section>`;
+    const page = main.firstElementChild;
+    const field = (name) => page.querySelector(`[data-bend-${name}]`);
+    const value = (name, text) => { field(name).textContent = text; };
+    const linkedAddress = (name, address) => {
+      const link = field(name);
+      link.href = explorer("address",address);
+      link.textContent = shorten(address,8,6);
+      link.title = address;
+    };
+    const state = page.querySelector("[data-live-state]");
+    Promise.all([get(featured.address,"Bounty"),get(featured.submission,"Submission")]).then(([bounty, submission]) => {
+      if (bounty.state !== "Paid" || submission.bounty !== featured.address || !submission.verified) {
+        throw new Error("The payout could not be verified on devnet.");
+      }
+      linkedAddress("funder",bounty.funder);
+      linkedAddress("submission",featured.submission);
+      linkedAddress("author",submission.author);
+      linkedAddress("verifier-first",bounty.verifiers[0]);
+      linkedAddress("verifier-second",bounty.verifiers[1]);
+      for (const [name,digest] of Object.entries({policy:bounty.policy_digest,laws:bounty.law_digest,checker:bounty.checker_digest,
+        candidate:submission.candidate_digest,proof:submission.proof_digest})) {
+        value(name,shorten(digest,12,6));
+        field(name).title = digest;
+      }
+      value("quorum",`${bounty.threshold} of ${bounty.verifiers.length} receipts`);
+      value("total",showAmount(bounty.amount) + " SOL");
+      field("payout").href = explorer("tx",featured.activity.at(-1)[2]);
+      field("download").addEventListener("click", async () => {
+        const policy = api.structurePolicy(bounty);
+        if (await api.policyDigest(policy) === bounty.policy_digest) download("bounty-policy.json",policy);
+        else value("download-status","The policy digest does not match Devnet.");
+      });
+      page.querySelector("[data-live-reward]").textContent = showAmount(bounty.amount);
+      field("steps").hidden = false;
+      field("details").hidden = false;
+      state.className = bountyStateClass(bounty.state);
+      state.textContent = bounty.state;
+    }).catch(() => { state.textContent = "Paid bounty details unavailable on Devnet"; });
   }
   function bountyAddress(value) {
     const input = value.trim();
@@ -154,12 +251,16 @@ window.lawbountyDevnetReady = (async () => {
       </div>
     </section>`;
 
-  function render(main, walletSession, connect, initialAddress, query) {
-    main.innerHTML = formMarkup;
-    const find = (selector) => main.querySelector(selector);
+  function render(main, walletSession, connect, initialAddress, query, report) {
+    if (report) {
+      renderPaidReport(main, report);
+      return;
+    }
     const params = new URLSearchParams(query);
     const demo = params.get("demo");
     const settlement = params.get("settle");
+    main.innerHTML = formMarkup;
+    const find = (selector) => main.querySelector(selector);
     const form = (name) => find(`[data-live-form="${name}"]`);
     const entry = find('[name="bounty"]');
     const submissionEntry = find('[name="submission"]');
@@ -182,7 +283,7 @@ window.lawbountyDevnetReady = (async () => {
       find("[data-live-reward]").textContent = showAmount(bounty.amount);
       find("[data-live-deadline]").textContent = String(bounty.deadline_slot);
       const funder = find("[data-live-funder]");
-      funder.textContent = bounty.funder.slice(0, 6) + "…" + bounty.funder.slice(-4);
+      funder.textContent = shorten(bounty.funder,6,4);
       funder.title = bounty.funder;
       funder.href = explorer("address", bounty.funder);
       find("[data-live-bounty]").href = explorer("address", account);
