@@ -1,0 +1,70 @@
+import assert from 'node:assert/strict';
+import { generateKeyPairSync } from 'node:crypto';
+import { mkdtempSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { attest, files, lawsDigest, loadBundle, publicId, readRegular, readSigningKey, replay, signSubmission, verifyReceipt } from './protocol.mjs';
+
+function example() {
+  const artifacts = Object.fromEntries(files.map((name) => [name, Buffer.from(name)]));
+  const author = generateKeyPairSync('ed25519');
+  const verifier = generateKeyPairSync('ed25519');
+  const checker = { digest: 'c'.repeat(64), check: () => 'ALL PROOFS CHECK' };
+  const policy = {
+    network: 'litesvm', program: 'J4yy55LisaE1tdVpVib57K43cr7mHzb95KBkgk4izt8N',
+    bounty: 'b'.repeat(64), lawsDigest: lawsDigest(artifacts), checkerDigest: checker.digest,
+    verifier: publicId(verifier.publicKey),
+  };
+  return { policy, bundle: { artifacts, submission: signSubmission(policy, artifacts, author.privateKey) }, checker, author, verifier };
+}
+
+test('public replay reproduces the signed receipt without a private key', () => {
+  const { policy, bundle, checker, verifier } = example();
+  const checked = replay(policy, bundle, checker);
+  assert.deepEqual(replay(policy, bundle, checker), checked);
+  const receipt = attest(policy, bundle, checker, verifier.privateKey);
+  verifyReceipt(policy, checked, receipt);
+  assert.throws(() => verifyReceipt(policy, checked, { ...receipt, verdict: 'failed' }), /Receipt does not match/);
+});
+
+test('policy, exact artifact bytes and author signature are checked before Bend', () => {
+  const { policy, bundle, checker } = example();
+  checker.check = () => assert.fail('Unbound artifacts reached checker');
+  for (const name of files) {
+    const artifacts = { ...bundle.artifacts, [name]: Buffer.from('changed') };
+    assert.throws(() => replay(policy, { ...bundle, artifacts }, checker), /do not match/);
+  }
+  assert.throws(() => replay(policy, bundle, { ...checker, digest: 'a'.repeat(64) }), /checker do not match/);
+  const signature = Buffer.alloc(64).toString('base64');
+  assert.throws(() => replay(policy, { ...bundle, submission: { ...bundle.submission, signature } }, checker), /Invalid author signature/);
+  assert.throws(() => replay({ ...policy, network: 'another-network' }, bundle, checker), /Invalid author signature/);
+});
+
+test('a rejected proof and an unauthorized signer produce no receipt', () => {
+  const { policy, bundle, checker, author, verifier } = example();
+  checker.check = () => 'SOME PROOFS FAIL';
+  assert.throws(() => attest(policy, bundle, checker, verifier.privateKey), /No positive/);
+  assert.throws(() => attest(policy, bundle, checker, author.privateKey), /not the authorized verifier/);
+});
+
+test('bundle reader loads exact bytes and refuses a file over the configured limit', () => {
+  const { bundle, verifier } = example();
+  const dir = mkdtempSync(join(tmpdir(), 'harness-bundle-test-'));
+  const names = [];
+  function write(name, bytes) {
+    writeFileSync(join(dir, name), bytes, { mode: 0o600 });
+    names.push(name);
+  }
+  try {
+    for (const name of files) write(name, bundle.artifacts[name]);
+    write('submission.json', JSON.stringify(bundle.submission));
+    write('ephemeral.pem', verifier.privateKey.export({ type: 'pkcs8', format: 'pem' }));
+    assert.deepEqual(loadBundle(dir), bundle);
+    assert.equal(readSigningKey(join(dir, 'ephemeral.pem')).asymmetricKeyType, 'ed25519');
+    assert.throws(() => readRegular(join(dir, 'PROOF.bend'), 1), /size limit/);
+  } finally {
+    for (const name of names) unlinkSync(join(dir, name));
+    rmdirSync(dir);
+  }
+});
