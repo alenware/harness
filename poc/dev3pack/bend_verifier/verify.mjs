@@ -8,19 +8,23 @@ function main() {
     options: {
       policy: { type: 'string' }, bundle: { type: 'string' }, bend: { type: 'string' },
       bendtt: { type: 'string' }, 'bend-entry': { type: 'string' },
-      receipt: { type: 'string' }, signer: { type: 'string' },
+      receipt: { type: 'string' }, signer: { type: 'string' }, bubblewrap: { type: 'string' },
+      'trusted-local-fixtures': { type: 'boolean' },
     },
   });
   const [action] = positionals;
   if (positionals.length !== 1 || !['replay', 'attest'].includes(action) || !values.policy || !values.bundle || !values.bend || !values.bendtt
-      || (action === 'attest' ? !values.signer || values.receipt : values.signer)) {
-    throw new Error('Usage: node verify.mjs replay|attest --policy FILE --bundle DIR --bend BEND --bendtt BENDTT [--bend-entry MAIN] [--receipt FILE for replay | --signer FILE for attest]');
+      || (!values.bubblewrap && !values['trusted-local-fixtures'])
+      || (action === 'attest' ? !values.signer || !values.bubblewrap || values.receipt || values['trusted-local-fixtures'] : values.signer)) {
+    throw new Error('Usage: node verify.mjs replay|attest --policy FILE --bundle DIR --bend BEND --bendtt BENDTT [--bend-entry MAIN] --bubblewrap BWRAP [--receipt FILE for replay | --signer FILE for attest]; replay may instead use --trusted-local-fixtures for known inputs');
   }
   const policy = readJson(values.policy);
   const bundle = loadBundle(values.bundle);
-  const checker = createChecker({ bend: values.bend, bendtt: values.bendtt, bendEntry: values['bend-entry'] });
+  const checker = createChecker({
+    bend: values.bend, bendtt: values.bendtt, bendEntry: values['bend-entry'], bubblewrap: values.bubblewrap,
+  });
   if (action === 'attest') {
-    return attest(policy, bundle, checker, readSigningKey(values.signer));
+    return attest(policy, bundle, checker, () => readSigningKey(values.signer));
   }
   const checked = replay(policy, bundle, checker);
   if (values.receipt) verifyReceipt(policy, checked, readJson(values.receipt));

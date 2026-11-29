@@ -4,10 +4,11 @@ import { join } from 'node:path';
 import { bundleFiles, digestFiles, sha256 } from './checker.mjs';
 
 export const files = bundleFiles(['DOMAIN.bend']);
-const policyFields = ['network', 'program', 'bounty', 'lawsDigest', 'checkerDigest', 'verifier'];
+const policyFields = ['network', 'program', 'funder', 'bounty', 'lawsDigest', 'checkerDigest', 'verifier', 'deadlineSlot'];
 const submissionFields = ['author', 'candidateDigest', 'proofDigest', 'signature'];
 const receiptFields = ['submissionDigest', 'verdict', 'signature'];
 const hashPattern = /^[a-f0-9]{64}$/;
+const base58 = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
 const encode = (value) => Buffer.from(JSON.stringify(value), 'utf8');
 
 function fieldsMatch(value, names) {
@@ -37,26 +38,56 @@ export function publicId(key) {
   return key.export({ type: 'spki', format: 'der' }).toString('base64');
 }
 
+export function solanaKeyBytes(key) {
+  return Buffer.from(publicKey(key).export({ format: 'jwk' }).x, 'base64url');
+}
+
+function programBytes(address) {
+  if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(address)) throw new Error('Invalid Solana program address');
+  let value = 0n;
+  for (const digit of address) value = value * 58n + BigInt(base58.indexOf(digit));
+  const hex = value === 0n ? '' : value.toString(16);
+  const decoded = Buffer.from(hex.length % 2 ? `0${hex}` : hex, 'hex');
+  const leadingZeroes = address.match(/^1*/)[0].length;
+  if (leadingZeroes + decoded.length !== 32) throw new Error('Invalid Solana program address');
+  return Buffer.concat([Buffer.alloc(leadingZeroes), decoded]);
+}
+
 function policyBytes(policy) {
   fieldsMatch(policy, policyFields);
   if (!/^[a-z0-9-]{1,32}$/.test(policy.network)
-      || !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(policy.program)
+      || !/^[1-9][0-9]{0,19}$/.test(policy.deadlineSlot) || BigInt(policy.deadlineSlot) > 0xffffffffffffffffn
       || ![policy.bounty, policy.lawsDigest, policy.checkerDigest].every((value) => hashPattern.test(value))) {
     throw new Error('Invalid bounty policy');
   }
+  programBytes(policy.program);
+  publicKey(policy.funder);
   publicKey(policy.verifier);
-  return encode(['dev3pack/bend-policy/v1', ...policyFields.map((key) => policy[key])]);
+  return encode(['dev3pack/bend-policy/v2', ...policyFields.map((key) => policy[key])]);
 }
 
 function submissionBytes(policy, submission) {
   return encode([
-    'dev3pack/bend-submission/v1', sha256(policyBytes(policy)), submission.author,
+    'dev3pack/bend-submission/v2', sha256(policyBytes(policy)), submission.author,
     submission.candidateDigest, submission.proofDigest,
   ]);
 }
 
-function receiptBytes(policy, submissionDigest) {
-  return encode(['dev3pack/bend-receipt/v1', sha256(policyBytes(policy)), submissionDigest, 'accepted']);
+export function receiptBytes(policy, submission) {
+  const policyDigest = sha256(policyBytes(policy));
+  if (![submission.candidateDigest, submission.proofDigest].every(value => hashPattern.test(value))) {
+    throw new Error('Invalid receipt artifact digests');
+  }
+  const slot = Buffer.alloc(8);
+  slot.writeBigUInt64LE(BigInt(policy.deadlineSlot));
+  return Buffer.concat([
+    Buffer.from('dev3pack/bend-receipt/v2'),
+    programBytes(policy.program), solanaKeyBytes(policy.funder),
+    Buffer.from(policy.bounty, 'hex'), Buffer.from(policyDigest, 'hex'), solanaKeyBytes(submission.author),
+    ...[policy.lawsDigest, policy.checkerDigest, submission.candidateDigest, submission.proofDigest]
+      .map(value => Buffer.from(value, 'hex')),
+    slot,
+  ]);
 }
 
 export function readRegular(path, limit = 128 * 1024) {
@@ -127,18 +158,22 @@ export function replay(policy, bundle, checker) {
   }
   const verdict = checker.check(artifacts);
   if (verdict !== 'ALL PROOFS CHECK') throw new Error('No positive BendTT verdict');
-  return { policyDigest, submissionDigest: sha256(message), verdict };
+  return {
+    policyDigest, submissionDigest: sha256(message), verdict,
+    receiptMessage: receiptBytes(policy, submission).toString('base64'),
+  };
 }
 
-export function attest(policy, bundle, checker, key) {
+export function attest(policy, bundle, checker, loadKey) {
+  const checked = replay(policy, bundle, checker);
+  const key = loadKey();
   if (key.asymmetricKeyType !== 'ed25519' || publicId(createPublicKey(key)) !== policy.verifier) {
     throw new Error('Signer is not the authorized verifier');
   }
-  const checked = replay(policy, bundle, checker);
   return {
     submissionDigest: checked.submissionDigest,
     verdict: 'accepted',
-    signature: sign(null, receiptBytes(policy, checked.submissionDigest), key).toString('base64'),
+    signature: sign(null, canonicalBase64(checked.receiptMessage), key).toString('base64'),
   };
 }
 
@@ -147,7 +182,7 @@ export function verifyReceipt(policy, checked, receipt) {
   const signature = canonicalBase64(receipt.signature);
   if (checked.policyDigest !== sha256(policyBytes(policy)) || receipt.verdict !== 'accepted'
       || receipt.submissionDigest !== checked.submissionDigest || signature.length !== 64
-      || !verify(null, receiptBytes(policy, checked.submissionDigest), publicKey(policy.verifier), signature)) {
+      || !verify(null, canonicalBase64(checked.receiptMessage), publicKey(policy.verifier), signature)) {
     throw new Error('Receipt does not match the verified delivery and authorized verifier');
   }
 }
