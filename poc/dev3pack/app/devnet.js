@@ -32,52 +32,83 @@ window.lawbountyDevnetReady = (async () => {
     return api.readAccount(type, data);
   };
   const formMarkup = `
-    <section class="wrap" aria-labelledby="devnet-title">
-      <div class="card"><div class="card-b">
-        <h1 id="devnet-title" tabindex="-1">LawBounty on Solana devnet</h1>
-        <p>Open and fund a bounty, submit a Bend proof, register two verifier receipts, then pay the author.</p>
-        <p>Use a wallet with Solana devnet signing enabled. Each transaction opens a wallet approval.</p>
-        <button type="button" class="btn btn-line" data-live="connect">Connect wallet</button>
+    <section class="page wrap devnet-page" aria-labelledby="devnet-title">
+      <header class="page-head"><div>
+        <h1 id="devnet-title" tabindex="-1">Devnet</h1>
+        <p>Fund a bounty and pay the author after two verifiers accept the Bend proof.</p>
+      </div><div class="devnet-actions">
         <a class="btn btn-line" data-live-program target="_blank" rel="noopener noreferrer">Program in Explorer</a>
+      </div></header>
+      <div class="devnet-feedback">
         <p role="status" aria-live="polite" data-live-status></p>
-        <p><a data-live-tx hidden target="_blank" rel="noopener noreferrer">View transaction on devnet</a></p>
-      </div></div>
-      <form class="card" data-live-form="open"><div class="card-b">
-        <h2>Open a bounty</h2>
-        <label>Reward in devnet SOL <input name="reward" inputmode="decimal" value="0.02" required></label>
-        <label>Deadline in slots from now <input name="slots" type="number" min="500" max="2000000" value="100000" required></label>
-        <label>Laws digest (64 hex characters) <input name="laws" required pattern="[a-f0-9]{64}" value="b5572f8a49ee78008b4eab9535615719b0f70a1d363988584a384404a1f9cf1b"></label>
-        <label>Checker digest (64 hex characters) <input name="checker" required pattern="[a-f0-9]{64}" value="2d82586b85ba5dd2a5fec3835a35b99b17057a84e022857e288a08d49517c711"></label>
-        <label>First verifier public key <input name="verifierA" required></label>
-        <label>Second verifier public key <input name="verifierB" required></label>
-        <label>Or load a public verifier list <input name="verifierList" type="file" accept=".json"></label>
-        <button class="btn btn-pink">Sign and fund bounty</button>
-      </div></form>
-      <form class="card" data-live-form="load"><div class="card-b">
-        <h2>Bounty account</h2>
-        <label>Bounty address <input name="bounty" required></label>
-        <button class="btn btn-line">Read devnet account</button>
-        <p data-live-state></p>
-        <button type="button" class="btn btn-line" data-live="policy">Download public policy</button>
-      </div></form>
-      <form class="card" data-live-form="submit"><div class="card-b">
-        <h2>Submit the proof</h2>
-        <label>CANDIDATE.bend <input name="candidate" type="file" accept=".bend" required></label>
-        <label>PROOF.bend <input name="proof" type="file" accept=".bend" required></label>
-        <p>Up to 128 KiB each. Approve the public submission manifest first, then the devnet transaction.</p>
-        <button class="btn btn-pink">Sign and submit proof</button>
-      </div></form>
-      <form class="card" data-live-form="record"><div class="card-b">
-        <h2>Record two verifier receipts</h2>
-        <label>Submission address <input name="submission" required></label>
-        <label>Two public receipt JSON files <input name="receipts" type="file" accept=".json" multiple required></label>
-        <button class="btn btn-pink">Sign and register receipts</button>
-      </div></form>
-      <div class="card"><div class="card-b">
-        <h2>Settle the bounty</h2>
-        <button type="button" class="btn btn-pink" data-live="pay">Sign payout to author</button>
-        <button type="button" class="btn btn-line" data-live="refund">Sign expired bounty refund</button>
-      </div></div>
+        <a data-live-tx hidden target="_blank" rel="noopener noreferrer">View transaction on devnet</a>
+      </div>
+      <dl class="card stats devnet-summary" hidden data-live-summary>
+        <div class="stat"><dt>Status</dt><dd><span class="pill" data-live-state></span></dd></div>
+        <div class="stat"><dt>Reward</dt><dd class="sol"><span data-live-reward></span><span class="sol-u">SOL</span></dd></div>
+        <div class="stat"><dt>Funder</dt><dd><a class="addr" data-live-funder target="_blank" rel="noopener noreferrer"></a></dd></div>
+        <div class="stat"><dt>Deadline slot</dt><dd data-live-deadline></dd></div>
+      </dl>
+      <div class="hx-layout">
+        <div>
+          <form class="card" data-live-form="open">
+            <div class="card-h"><h2>Open a bounty</h2></div>
+            <div class="card-b devnet-body">
+              <div class="devnet-fields">
+                <label class="field">Reward in devnet SOL <input name="reward" inputmode="decimal" value="0.02" required></label>
+                <label class="field">Deadline in slots from now <input name="slots" type="number" min="500" max="2000000" value="100000" required></label>
+                <label class="field">Laws digest <input class="mono" name="laws" required pattern="[a-f0-9]{64}" value="b5572f8a49ee78008b4eab9535615719b0f70a1d363988584a384404a1f9cf1b"></label>
+                <label class="field">Checker digest <input class="mono" name="checker" required pattern="[a-f0-9]{64}" value="2d82586b85ba5dd2a5fec3835a35b99b17057a84e022857e288a08d49517c711"></label>
+                <label class="field">First verifier public key <input class="mono" name="verifierA" required></label>
+                <label class="field">Second verifier public key <input class="mono" name="verifierB" required></label>
+                <label class="field">Or load a public verifier list <input name="verifierList" type="file" accept=".json"></label>
+              </div>
+              <div class="devnet-actions"><button class="btn btn-pink">Sign and fund bounty</button></div>
+            </div>
+          </form>
+          <form class="card" data-live-form="submit">
+            <div class="card-h"><h2>Submit the proof</h2></div>
+            <div class="card-b devnet-body">
+              <div class="devnet-fields">
+                <label class="field">CANDIDATE.bend <input name="candidate" type="file" accept=".bend" required></label>
+                <label class="field">PROOF.bend <input name="proof" type="file" accept=".bend" required></label>
+              </div>
+              <p class="sub">Up to 128 KiB each. Approve the proof manifest, then the devnet transaction.</p>
+              <div class="devnet-actions"><button class="btn btn-pink">Sign and submit proof</button></div>
+            </div>
+          </form>
+          <form class="card" data-live-form="record">
+            <div class="card-h"><h2>Record two verifier receipts</h2></div>
+            <div class="card-b devnet-body">
+              <div class="devnet-fields">
+                <label class="field">Submission address <input class="mono" name="submission" required></label>
+                <label class="field">Two public receipt JSON files <input name="receipts" type="file" accept=".json" multiple required></label>
+              </div>
+              <div class="devnet-actions"><button class="btn btn-pink">Sign and register receipts</button></div>
+            </div>
+          </form>
+          <section class="card" data-live-settle>
+            <div class="card-h"><h2>Settle the bounty</h2></div>
+            <div class="card-b devnet-actions">
+              <button type="button" class="btn btn-pink" data-live="pay">Sign payout to author</button>
+              <button type="button" class="btn btn-line" data-live="refund">Sign expired bounty refund</button>
+            </div>
+          </section>
+        </div>
+        <aside>
+          <form class="card" data-live-form="load">
+            <div class="card-h"><h2>Bounty account</h2></div>
+            <div class="card-b devnet-body">
+              <label class="field">Bounty address <input class="mono" name="bounty" required></label>
+              <button class="btn btn-line btn-block">Read devnet account</button>
+              <div class="devnet-body" data-live-account-links hidden>
+                <a class="btn btn-line btn-block" data-live-bounty target="_blank" rel="noopener noreferrer">Bounty in Explorer</a>
+                <button type="button" class="btn btn-line btn-block" data-live="policy">Download public policy</button>
+              </div>
+            </div>
+          </form>
+        </aside>
+      </div>
     </section>`;
 
   function render(main, walletSession, connect, initialAddress, query) {
@@ -101,9 +132,21 @@ window.lawbountyDevnetReady = (async () => {
     }
     const address = () => api.key(entry.value.trim()).toBase58();
     async function showBounty() {
-      const bounty = await get(address(), "Bounty");
-      find("[data-live-state]").textContent = bounty.state + " · " + showAmount(bounty.amount) +
-        " SOL · funder " + bounty.funder + " · deadline slot " + bounty.deadline_slot;
+      const account = address();
+      const bounty = await get(account, "Bounty");
+      const state = find("[data-live-state]");
+      const colors = {Open:"blue", Verified:"teal", Paid:"green", Refunded:"grey"};
+      state.className = "pill p-" + colors[bounty.state];
+      state.textContent = bounty.state;
+      find("[data-live-reward]").textContent = showAmount(bounty.amount);
+      find("[data-live-deadline]").textContent = String(bounty.deadline_slot);
+      const funder = find("[data-live-funder]");
+      funder.textContent = bounty.funder.slice(0, 6) + "…" + bounty.funder.slice(-4);
+      funder.title = bounty.funder;
+      funder.href = explorer("address", bounty.funder);
+      find("[data-live-bounty]").href = explorer("address", account);
+      find("[data-live-account-links]").hidden = false;
+      find("[data-live-summary]").hidden = false;
       return bounty;
     }
     function user() {
@@ -228,7 +271,6 @@ window.lawbountyDevnetReady = (async () => {
     main.querySelectorAll("[data-live-form]").forEach((form) => form.addEventListener("submit", (event) => {
       event.preventDefault(); run(() => actions[form.dataset.liveForm](form));
     }));
-    find('[data-live="connect"]').addEventListener("click", connect);
     find('[data-live="policy"]').addEventListener("click", () => run(async () => {
       const bounty = await showBounty();
       const policy = api.structurePolicy(bounty);
@@ -239,11 +281,11 @@ window.lawbountyDevnetReady = (async () => {
     find('[data-live="refund"]').addEventListener("click", () => run(() => settle(true)));
     if (initialAddress) entry.value = initialAddress;
     if (demo || settlement) {
-      find('[data-live="refund"]').parentElement.parentElement.hidden = true;
+      find("[data-live-settle]").hidden = true;
       for (const name of ["open", "submit", "record"]) form(name).hidden = true;
-      const card = document.createElement("div");
+      const card = document.createElement("section");
       card.className = "card";
-      card.innerHTML = '<div class="card-b"><h2>Bend 2-of-2 demo</h2><p></p><button type="button" class="btn btn-pink" data-live-guided-action></button></div>';
+      card.innerHTML = '<div class="card-h"><h2>Bend 2-of-2 demo</h2></div><div class="card-b devnet-body"><p></p><div class="devnet-actions"><button type="button" class="btn btn-pink" data-live-guided-action></button></div></div>';
       form("open").before(card);
       const button = card.querySelector("button");
       const description = card.querySelector("p");

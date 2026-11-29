@@ -4,9 +4,9 @@ A static mock of the bounty marketplace: a buyer locks a reward and the digests
 of its rules, an author submits code, a runner posts a bonded verdict, and a
 challenger can void it with one input that breaks a rule.
 
-It is one HTML file. Marketplace data and transaction previews are simulated.
-The wallet dialog can connect to a Solana browser wallet and read its public
-balance on devnet.
+The marketplace routes use sample data and simulated transactions. The Devnet
+route reads the Bend escrow and prepares real devnet transactions. The wallet
+dialog reads the connected account's public balance on devnet.
 
 ## Run it
 
@@ -24,6 +24,7 @@ Then open <http://127.0.0.1:8770>.
 | `#/bounty/<id>` | Rules, candidates, escrow steps and the activity log of one bounty |
 | `#/disputes` | Counterexamples, upheld and rejected |
 | `#/leaderboard/challengers`, `#/leaderboard/runners` | Rankings |
+| `#/devnet`, `#/devnet/<address>` | Bend escrow actions and on-chain bounty status |
 
 "Open a bounty" lets you pick a task by area (for example Billing or Sales) and
 tick which rules to lock. The choice does not change any account shown.
@@ -60,6 +61,8 @@ with Subresource Integrity. The asset matches
 `package/lib/index.iife.min.js` from the official npm archive, with SHA-256
 `09cdbea951b2ed0e11bcbe3aeb1ee9f035f9fb51ed212aca645475ae82688cc3`.
 The webpage needs no build step or package installation.
+`demo-proof.json` contains the exact public candidate and proof from PR #23 for
+the guided demo. The client checks both digests before requesting a signature.
 
 ## Open questions
 

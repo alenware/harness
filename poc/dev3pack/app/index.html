@@ -23,7 +23,7 @@
   --r:4px;
 }
 *{box-sizing:border-box}
-html{-webkit-text-size-adjust:100%}
+html{-webkit-text-size-adjust:100%;scrollbar-gutter:stable}
 body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 var(--sans);font-feature-settings:"cv11","ss01";font-variant-numeric:tabular-nums}
 a{color:var(--pink);text-decoration:none}
 a:hover{text-decoration:underline}
@@ -56,6 +56,9 @@ button,select,input{font:inherit;color:inherit}
 .notice .wrap{padding-top:7px;padding-bottom:7px;display:flex;gap:8px;align-items:center}
 .notice b{font-weight:600;color:var(--ink)}
 .dot-off{width:7px;height:7px;border-radius:50%;background:#9a9aa2;flex:none}
+[data-devnet-only],.on-devnet [data-demo-only],.on-devnet .role{display:none}
+.on-devnet [data-devnet-only]{display:inline}
+.on-devnet .dot-off{background:var(--green)}
 
 /* buttons */
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:36px;padding:0 16px;border-radius:var(--r);border:1px solid transparent;font-weight:600;font-size:14px;cursor:pointer;white-space:nowrap;text-decoration:none;transition:background-color .12s,border-color .12s}
@@ -333,6 +336,17 @@ th[aria-sort="descending"] .sort-btn::after{border-top:4px solid var(--pink)}
 .aside-note p + p{margin-top:8px}
 .aside-note code,.ev-b code{overflow-wrap:anywhere}
 
+/* devnet forms */
+.devnet-page [hidden]{display:none}
+.devnet-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.devnet-actions .btn{white-space:normal;text-align:center;min-height:36px;height:auto;padding-block:6px}
+.devnet-body{display:grid;gap:12px}
+.devnet-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(235px,100%),1fr));gap:12px}
+.devnet-fields input[type="file"]{height:auto;min-height:34px;padding:5px 8px}
+.devnet-feedback:has(p:not(:empty), a:not([hidden])){margin-bottom:16px;padding:10px 14px;background:var(--card);border:1px solid var(--line);border-radius:var(--r)}
+.devnet-feedback a{font-weight:600}
+.devnet-summary{margin-top:0}
+
 /* leaderboard */
 .rank{font-weight:800;font-size:15px;width:44px;color:var(--ink-2);font-variant-numeric:tabular-nums}
 .rank.top{color:var(--pink)}
@@ -439,8 +453,9 @@ footer.foot b{color:var(--ink);font-weight:800;letter-spacing:-.02em}
 }
 @media (max-width:420px){
   .brand{font-size:19px}
-  .top-right .btn{padding:0 10px}
-  .role select{padding-right:24px;max-width:118px}
+  .topbar-in{column-gap:8px}
+  .top-right .btn{padding:0 8px;font-size:12px}
+  .role select{height:30px;padding:0 22px 0 7px;max-width:96px;font-size:12px}
   .stats{grid-template-columns:1fr 1fr}
   .stat dd{font-size:17px}
 }
@@ -473,7 +488,7 @@ footer.foot b{color:var(--ink);font-weight:800;letter-spacing:-.02em}
       <a href="#/devnet" data-nav="devnet">Devnet</a>
     </nav>
     <div class="top-right">
-      <span class="chip-devnet" title="Demo only. Nothing on this page talks to devnet."><i aria-hidden="true"></i>devnet · demo</span>
+      <span class="chip-devnet"><i aria-hidden="true"></i><span data-demo-only>devnet · demo</span><span data-devnet-only>Solana Devnet</span></span>
       <label class="role"><span class="role-txt">Viewing as</span>
         <select id="role" aria-label="Viewing as">
           <option value="buyer">Buyer</option>
@@ -487,7 +502,10 @@ footer.foot b{color:var(--ink);font-weight:800;letter-spacing:-.02em}
   </div>
 </header>
 <div class="notice" role="note">
-  <div class="wrap"><span class="dot-off" aria-hidden="true"></span><span><b>Bounty transactions are simulated.</b> <span class="hide-sm">Connect a wallet to see its public address and devnet balance.</span></span></div>
+  <div class="wrap"><span class="dot-off" aria-hidden="true"></span>
+    <span data-demo-only><b>Bounty transactions are simulated.</b> <span class="hide-sm">Connect a wallet to see its public address and devnet balance.</span></span>
+    <span data-devnet-only><b>Solana Devnet.</b> <span class="hide-sm">Wallet approval is required for transactions.</span></span>
+  </div>
 </div>
 
 <main id="main" tabindex="-1"></main>
@@ -1449,8 +1467,6 @@ const isDevnetPage = () => /^#\/devnet(?:[/?]|$)/.test(location.hash);
 
 function renderWalletDialog() {
   walletButton.textContent = walletAddress ? "Wallet · " + short(walletAddress, 4, 4) : "Connect wallet";
-  const devnetWallet = document.querySelector('[data-live="connect"]');
-  if (devnetWallet) devnetWallet.textContent = walletAddress ? "Wallet connected · " + short(walletAddress, 4, 4) : "Connect wallet";
   if (!dlg.open || document.getElementById("dlg-eyebrow").textContent !== "Wallet") return;
   let html = "";
   if (walletAddress) {
@@ -1588,19 +1604,26 @@ function route(force) {
   const [path, query] = (h.startsWith("#/") ? h.slice(2) : "bounties").split(/\?(.*)/s);
   const parts = path.split("/");
   const page = parts[0] || "bounties";
+  document.body.classList.toggle("on-devnet", page === "devnet");
   const main = document.getElementById("main");
   const key = parts.join("/");
   let html, title, nav;
   if (page === "devnet") {
-    main.textContent = "Loading the devnet escrow…";
+    main.innerHTML = '<div class="page wrap"><p role="status">Loading the devnet escrow…</p></div>';
     const routeHash = location.hash;
+    const focusPage = currentRoute && key !== currentRoute;
     window.lawbountyDevnetReady.then(({render}) => {
       if (location.hash !== routeHash) return;
       render(main, () => walletAccount && activeWallet ? {wallet:activeWallet, account:walletAccount} : null,
         () => walletButton.click(), parts[1], query);
-      renderWalletDialog();
+      if (focusPage) {
+        window.scrollTo(0, 0);
+        main.querySelector("h1").focus({preventScroll:true});
+      }
     }).catch(() => {
-      if (location.hash === routeHash) main.textContent = "The devnet escrow could not be loaded. Reload and try again.";
+      if (location.hash === routeHash) {
+        main.innerHTML = '<div class="page wrap"><p role="status">The devnet escrow could not be loaded. Reload and try again.</p></div>';
+      }
     });
     document.title = "Devnet · LawBounty";
     document.querySelectorAll("[data-nav]").forEach((link) => {
