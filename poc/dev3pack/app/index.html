@@ -1,0 +1,1596 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LawBounty</title>
+<meta name="description" content="Bounties for code, paid from a Solana escrow after a bonded verdict survives its dispute window. Demo data.">
+<style>
+:root{
+  color-scheme: light;
+  --ink:#1b1b1f; --ink-2:#3f3f46; --muted:#62626b; --faint:#8a8a93;
+  --line:#e2e2e6; --line-2:#efeff2; --bg:#f5f5f7; --card:#fff; --hover:#fafafb;
+  --nav:#000; --nav-ink:#d7d7dc;
+  --pink:#d4005e; --pink-h:#ad004d; --pink-50:#fdecf4; --pink-100:#f9d3e5;
+  --green:#0f7a52; --green-bg:#e2f4eb;
+  --amber:#7f5200; --amber-bg:#fff0cf;
+  --red:#b3261e; --red-bg:#fde7e5;
+  --blue:#1d5bb8; --blue-bg:#e5eefb;
+  --violet:#5a3cc2; --violet-bg:#eeeafc;
+  --teal:#0b6e75; --teal-bg:#dff3f4;
+  --sans:"Inter", system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+  --mono:"JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --r:4px;
+}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 var(--sans);font-feature-settings:"cv11","ss01";font-variant-numeric:tabular-nums}
+a{color:var(--pink);text-decoration:none}
+a:hover{text-decoration:underline}
+h1,h2,h3{margin:0;line-height:1.25}
+p{margin:0}
+code,.mono{font-family:var(--mono);font-size:.92em}
+button,select,input{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--pink);outline-offset:2px;border-radius:2px}
+.topbar :focus-visible{outline-color:#fff}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.skip{position:absolute;left:8px;top:-40px;background:#fff;color:var(--ink);padding:8px 12px;z-index:50;border-radius:var(--r)}
+.skip:focus{top:8px}
+.wrap{max-width:1200px;margin:0 auto;padding:0 24px}
+
+/* top bar */
+.topbar{background:var(--nav);color:#fff}
+.topbar-in{max-width:1200px;margin:0 auto;padding:0 24px;display:flex;align-items:center;gap:28px;min-height:56px;flex-wrap:wrap}
+.brand{color:#fff;font-weight:800;font-size:21px;letter-spacing:-.03em;text-decoration:none}
+.brand:hover{text-decoration:none}
+.mainnav{display:flex;gap:4px;align-self:stretch}
+.mainnav a{color:var(--nav-ink);display:flex;align-items:center;padding:0 12px;font-weight:500;border-bottom:3px solid transparent;border-top:3px solid transparent;text-decoration:none}
+.mainnav a:hover{color:#fff}
+.mainnav a[aria-current="page"]{color:#fff;border-bottom-color:var(--pink)}
+.top-right{margin-left:auto;display:flex;align-items:center;gap:12px}
+.chip-devnet{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;color:#fff;padding:3px 9px 3px 4px;border-radius:999px;background:#1c1c1f;border:1px solid #333}
+.chip-devnet i{width:14px;height:14px;border-radius:50%;background:linear-gradient(135deg,#9945ff,#14f195)}
+.role{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--nav-ink)}
+.role select{background:#1c1c1f;color:#fff;border:1px solid #3a3a3f;border-radius:var(--r);padding:6px 28px 6px 10px;appearance:none;-webkit-appearance:none;background-image:linear-gradient(45deg,transparent 50%,#bbb 50%),linear-gradient(135deg,#bbb 50%,transparent 50%);background-position:calc(100% - 14px) 52%,calc(100% - 9px) 52%;background-size:5px 5px;background-repeat:no-repeat;cursor:pointer}
+.notice{background:#ececef;border-bottom:1px solid var(--line);color:var(--ink-2);font-size:12.5px}
+.notice .wrap{padding-top:7px;padding-bottom:7px;display:flex;gap:8px;align-items:center}
+.notice b{font-weight:600;color:var(--ink)}
+.dot-off{width:7px;height:7px;border-radius:50%;background:#9a9aa2;flex:none}
+
+/* buttons */
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:36px;padding:0 16px;border-radius:var(--r);border:1px solid transparent;font-weight:600;font-size:14px;cursor:pointer;white-space:nowrap;text-decoration:none;transition:background-color .12s,border-color .12s}
+.btn:hover{text-decoration:none}
+.btn-pink{background:var(--pink);color:#fff}
+.btn-pink:hover{background:var(--pink-h)}
+.btn-line{background:#fff;color:var(--ink);border-color:#c9c9cf}
+.btn-line:hover{border-color:var(--ink-2);background:var(--hover)}
+.btn-sm{height:30px;padding:0 12px;font-size:13px}
+.btn-block{width:100%}
+.btn-quiet{background:#f0f0f2;color:var(--ink-2);border-color:var(--line)}
+.btn-quiet:hover{background:#e7e7ea}
+.topbar .btn-line{background:transparent;color:#fff;border-color:#55555c}
+.topbar .btn-line:hover{border-color:#fff;background:#111}
+
+/* pills */
+.pill{display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:600;line-height:1;padding:4px 9px;border-radius:999px;white-space:nowrap;border:1px solid transparent}
+.pill::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
+.pill.nodot::before{display:none}
+.p-blue{color:var(--blue);background:var(--blue-bg)}
+.p-violet{color:var(--violet);background:var(--violet-bg)}
+.p-amber{color:var(--amber);background:var(--amber-bg)}
+.p-teal{color:var(--teal);background:var(--teal-bg)}
+.p-red{color:var(--red);background:var(--red-bg)}
+.p-green{color:var(--green);background:var(--green-bg)}
+.p-grey{color:var(--ink-2);background:#ececef}
+.tag{display:inline-block;font-size:11.5px;font-weight:600;color:var(--ink-2);background:#f0f0f2;border:1px solid var(--line);padding:1px 7px;border-radius:3px}
+.role-chip{font-size:11px;font-weight:600;color:var(--muted);border:1px solid var(--line);border-radius:3px;padding:0 5px;margin-left:2px}
+
+/* sol */
+.sol{display:inline-flex;align-items:baseline;gap:4px;font-weight:700;white-space:nowrap;font-variant-numeric:tabular-nums}
+.sol-g{width:.95em;height:.8em;align-self:center;flex:none}
+.sol-u{font-weight:600;font-size:.78em;color:var(--muted)}
+.sol.lg{font-size:20px}
+.sol.xl{font-size:28px;letter-spacing:-.02em}
+
+/* avatars, addresses */
+.av{display:inline-grid;place-items:center;width:32px;height:32px;border-radius:50%;color:#fff;font:600 11px/1 var(--mono);flex:none;text-transform:none}
+.av.sm{width:22px;height:22px;font-size:9px}
+.av.prog{background:#111 !important;font-family:var(--sans);font-weight:800;font-size:12px}
+.who{display:inline-flex;align-items:center;gap:8px;min-width:0}
+.addr{font-family:var(--mono);font-size:12.5px;color:var(--ink);font-weight:500}
+.sub{color:var(--muted);font-size:12.5px}
+
+/* page head */
+.page{padding-block:28px 56px}
+.market{max-width:1320px}
+.page-head{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;margin-bottom:20px;flex-wrap:wrap}
+.page-head h1{font-size:26px;font-weight:700;letter-spacing:-.02em}
+.page-head p{color:var(--muted);margin-top:4px;max-width:640px}
+h1:focus{outline:none}
+
+/* cards */
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--r)}
+.card-h{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 18px;border-bottom:1px solid var(--line)}
+.card-h h2{font-size:15px;font-weight:700}
+.card-b{padding:16px 18px}
+.card + .card{margin-top:16px}
+
+/* stats */
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:0;margin-bottom:16px}
+.stat{padding:14px 18px;border-right:1px solid var(--line)}
+.stat:last-child{border-right:0}
+.stat dt{font-size:12px;color:var(--muted);font-weight:500}
+.stat dd{margin:4px 0 0;font-size:20px;font-weight:700}
+
+/* filter bar */
+.filters{padding:12px 16px;border-bottom:1px solid var(--line)}
+.filter-fields{display:flex;flex-wrap:wrap;gap:10px 12px;align-items:flex-end}
+.field{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted);font-weight:500;min-width:0}
+.field input,.field select{width:100%;height:34px;border:1px solid #c9c9cf;border-radius:var(--r);background:#fff;padding:0 8px;color:var(--ink);font-size:13px;min-width:0}
+.field input:focus-visible,.field select:focus-visible{outline:2px solid var(--pink);outline-offset:0;border-color:var(--pink)}
+.field.grow{flex:1 1 150px}
+.filter-primary .field:nth-last-child(1){width:170px}
+.seg{display:inline-flex;border:1px solid #c9c9cf;border-radius:var(--r);height:34px}
+.seg button{border:0;background:#fff;padding:0 9px;font-size:12.5px;font-weight:600;color:var(--ink-2);cursor:pointer;border-right:1px solid #c9c9cf;white-space:nowrap}
+.seg button:focus-visible{outline-offset:-2px}
+.seg button:first-child{border-radius:3px 0 0 3px}
+.seg button:last-child{border-right:0;border-radius:0 3px 3px 0}
+.seg button[aria-pressed="true"]{background:var(--ink);color:#fff}
+.more-filters{margin-top:9px}
+.more-filters summary{width:fit-content;cursor:pointer;color:var(--ink-2);font-size:13px;font-weight:600}
+.more-filters .filter-fields{margin-top:10px;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(140px,100%),1fr))}
+.results-bar{display:flex;align-items:center;flex-wrap:wrap;gap:6px 14px;padding:8px 16px;border-bottom:1px solid var(--line-2)}
+.result-count{font-size:12.5px;color:var(--muted)}
+.active-filters{display:flex;align-items:center;flex-wrap:wrap;gap:5px;min-width:0}
+.filter-chip,.clear-filters{cursor:pointer;font-size:12px;font-weight:600}
+.filter-chip{display:inline-flex;align-items:center;gap:6px;min-width:0;text-align:left;overflow-wrap:anywhere;border:1px solid var(--pink-100);border-radius:999px;padding:2px 8px;background:var(--pink-50);color:var(--pink-h)}
+.filter-chip:hover{background:var(--pink-100)}
+.clear-filters{border:0;background:transparent;color:var(--pink-h);padding:3px 5px}
+.clear-filters:hover{text-decoration:underline}
+
+/* table */
+.tbl{width:100%;border-collapse:separate;border-spacing:0}
+.tbl th{position:sticky;top:0;z-index:2;font-size:11.5px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);font-weight:600;text-align:left;padding:10px 14px;border-bottom:1px solid var(--line);background:#fbfbfc;white-space:nowrap}
+.tbl td{padding:14px;border-bottom:1px solid var(--line-2);vertical-align:middle}
+.tbl tbody tr:hover td,.tbl tbody tr:focus-within td{background:var(--hover)}
+.tbl tr:last-child td{border-bottom:0}
+.tbl .num{text-align:right}
+.bounty-table{table-layout:fixed}
+.bounty-table .col-buyer{width:164px}
+.bounty-table .col-reward{width:67px}
+.bounty-table .col-bond{width:77px}
+.bounty-table .col-window{width:91px}
+.bounty-table .col-state{width:123px}
+.bounty-table .col-action{width:102px}
+.bounty-table th,.bounty-table td{padding-inline:8px}
+.bounty-table td{padding-block:10px}
+.bounty-table .first,.bounty-table th:first-child{padding-inline-start:14px}
+.bounty-table .cta{padding-inline-end:12px;text-align:right}
+.bounty-table .btn-sm{padding-inline:7px;font-size:12px}
+.bounty-table .sol{font-size:14px}
+.bounty-table .pill{font-size:11px;padding-inline:7px}
+.sort-btn{position:relative;border:0;background:none;color:inherit;cursor:pointer;padding:0;font:inherit;text-transform:inherit;letter-spacing:inherit}
+.sort-btn:hover{color:var(--ink)}
+.sort-btn::after{content:"";position:absolute;left:50%;bottom:-7px;translate:-50%;border-inline:3px solid transparent}
+th[aria-sort="ascending"] .sort-btn::after{border-bottom:4px solid var(--pink)}
+th[aria-sort="descending"] .sort-btn::after{border-top:4px solid var(--pink)}
+.bounty-table tr[data-bounty-row]{cursor:pointer}
+.bounty-table tr[data-bounty-row]:hover td,.bounty-table tr[data-bounty-row]:focus-within td{background:#fdf6f9}
+.b-title{font-weight:650;line-height:1.3;display:block;overflow-wrap:anywhere}
+.b-meta{display:flex;gap:3px 4px;align-items:center;margin-top:4px;flex-wrap:wrap}
+.b-meta .fn{font-size:11px;padding:1px 4px;max-width:100%;overflow-wrap:anywhere}
+.b-meta .b-id{font-size:11px}
+.facet-tag{font-size:10.5px;padding:1px 4px;white-space:nowrap}
+.facet-tag:hover,.facet-tag:focus-visible{background:var(--pink-50);color:var(--pink-h);text-decoration:none}
+.tag-more{font:inherit;font-size:10.5px;font-weight:600;padding:1px 6px;white-space:nowrap;cursor:pointer;color:var(--muted);background:#fff;border:1px dashed var(--line);border-radius:3px}
+.tag-more:hover,.tag-more:focus-visible{color:var(--pink-h);border-color:var(--pink)}
+.tag-extra{display:contents}
+.tag-extra[hidden]{display:none}
+.bounty-table a{scroll-margin-top:44px}
+.buyer-cell .who{gap:6px;vertical-align:middle}
+.buyer-meta{display:block;font-size:11.5px;white-space:nowrap}
+.window-cell{white-space:nowrap}
+.window-cell .sub{font-size:11px}
+.b-id{font-family:var(--mono);font-size:12px;color:var(--muted)}
+.count{font-family:var(--mono);font-size:12.5px;font-variant-numeric:tabular-nums}
+.count.urgent{color:var(--red);font-weight:600}
+.empty{padding:36px 18px;text-align:center;color:var(--muted)}
+.bounty-table td.empty{padding:28px 16px}
+.empty .clear-filters{margin-top:4px}
+
+/* report header */
+.crumbs{font-size:13px;color:var(--muted);margin-bottom:14px}
+.crumbs a{color:var(--muted)}
+.crumbs a:hover{color:var(--pink)}
+.report-head{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:16px 24px;padding:20px 22px;align-items:start}
+.rh-top{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px}
+.rh-id{font-family:var(--mono);font-size:13px;color:var(--muted);font-weight:500}
+.report-head h1{font-size:24px;font-weight:700;letter-spacing:-.02em}
+.report-head .b-meta{margin:6px 0 0}
+.meta{display:flex;flex-wrap:wrap;gap:6px 22px;margin-top:12px;font-size:13px;color:var(--muted)}
+.meta b{color:var(--ink);font-weight:600}
+.reward-box{text-align:right;border-left:1px solid var(--line);padding-left:24px}
+.reward-box .lbl{font-size:12px;color:var(--muted);font-weight:500}
+
+/* stepper */
+.stepper{list-style:none;margin:0;padding:18px 22px 20px;display:grid;grid-template-columns:repeat(5,1fr);border-top:1px solid var(--line)}
+.stepper li{position:relative;text-align:center;font-size:12.5px;color:var(--muted);font-weight:500;padding:0 4px}
+.stepper li::before{content:"";position:absolute;top:13px;left:-50%;width:100%;height:2px;background:var(--line);z-index:0}
+.stepper li:first-child::before{display:none}
+.stepper li.done::before,.stepper li.cur::before{background:var(--ink)}
+.stepper .n{position:relative;z-index:1;display:grid;place-items:center;width:28px;height:28px;margin:0 auto 6px;border-radius:50%;background:#fff;border:2px solid var(--line);font-weight:700;font-size:12px;color:var(--faint)}
+.stepper li.done .n{background:var(--ink);border-color:var(--ink);color:#fff}
+.stepper li.cur .n{border-color:var(--pink);color:var(--pink);box-shadow:0 0 0 4px var(--pink-50)}
+.stepper li.done,.stepper li.cur{color:var(--ink)}
+.stepper li.cur{font-weight:700}
+.stepper small{display:block;font-weight:500;color:var(--muted);font-size:11.5px;margin-top:1px}
+
+/* detail layout */
+.detail{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:16px;margin-top:16px;align-items:start}
+.side{position:sticky;top:16px;display:flex;flex-direction:column;gap:16px}
+
+/* rules */
+.rules{list-style:none;margin:0;padding:0}
+.rules li{display:grid;grid-template-columns:28px minmax(0,1fr) auto;gap:8px;align-items:start;padding:11px 18px;border-bottom:1px solid var(--line-2)}
+.rules li .tag{justify-self:start}
+.rules-heading{flex-wrap:wrap}
+.rules-heading .fn{overflow-wrap:anywhere}
+.rules li:last-child{border-bottom:0}
+.rid{font-family:var(--mono);font-weight:600;font-size:12.5px;color:var(--muted);padding-top:1px}
+.rules li.broken .rid{color:var(--red)}
+.fn{font-family:var(--mono);font-size:12.5px;background:#f6f6f8;border:1px solid var(--line);border-radius:3px;padding:2px 6px;color:var(--ink)}
+.lock-note{display:flex;gap:8px;align-items:flex-start;padding:11px 18px;background:#fbfbfc;border-top:1px solid var(--line);font-size:12.5px;color:var(--ink-2)}
+.lock-note svg{flex:none;margin-top:2px}
+
+/* digests */
+.kv{display:grid;grid-template-columns:150px 1fr;gap:0}
+.kv dt,.kv dd{margin:0;padding:9px 18px;border-bottom:1px solid var(--line-2);font-size:13px}
+.kv dt{color:var(--muted);font-weight:500}
+.kv dd{font-family:var(--mono);font-size:12.5px;word-break:break-all}
+.kv dd .sub{font-family:var(--sans)}
+
+/* candidates */
+.cand{padding:16px 18px;border-bottom:1px solid var(--line)}
+.cand:last-child{border-bottom:0}
+.cand-h{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px}
+.cand-h h3{font-size:14.5px;font-weight:700}
+.cand-h .who{margin-left:auto}
+.cand dl{display:grid;grid-template-columns:auto 1fr;gap:4px 14px;margin:0 0 12px;font-size:12.5px}
+.cand dt{color:var(--muted)}
+.cand dd{margin:0}
+.gate-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:6px}
+.gate-row .lbl{font-size:12px;color:var(--muted);width:130px;flex:none}
+.gates{display:flex;gap:6px;flex-wrap:wrap}
+.gate{display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:600;padding:3px 8px;border-radius:3px;border:1px solid var(--line);background:#fff;color:var(--ink-2)}
+.gate .ic{font-family:var(--mono);font-weight:700}
+.gate.pass{border-color:#b9e2cd;background:var(--green-bg);color:var(--green)}
+.gate.fail{border-color:#f3c0bb;background:var(--red-bg);color:var(--red)}
+.gate.skip,.gate.wait{color:var(--faint);background:#f7f7f8}
+.cand-note{margin-top:12px;font-size:13px;color:var(--ink-2);padding:9px 12px;border-left:3px solid var(--line);background:#fbfbfc}
+.cand-note.bad{border-left-color:var(--red)}
+.cand-note.good{border-left-color:var(--green)}
+.offchain{font-size:12.5px;color:var(--muted);padding:10px 18px;border-top:1px solid var(--line);background:#fbfbfc}
+
+/* timeline */
+.tl{list-style:none;margin:0;padding:8px 18px 4px;position:relative}
+.tl::before{content:"";position:absolute;left:33px;top:22px;bottom:30px;width:2px;background:var(--line)}
+.tl li{position:relative;padding:12px 0 14px 50px}
+.tl .av{position:absolute;left:0;top:10px;box-shadow:0 0 0 4px #fff}
+.ev-h{display:flex;gap:6px 10px;flex-wrap:wrap;align-items:baseline}
+.ev-h .act{color:var(--ink-2)}
+.ev-h time{margin-left:auto;color:var(--muted);font-size:12.5px;white-space:nowrap}
+.ev-b{margin-top:8px;border:1px solid var(--line);border-radius:var(--r);background:#fff;padding:10px 12px;font-size:13px;color:var(--ink-2)}
+.ev-b.bad{border-color:#f3c0bb;background:#fffafa}
+.ev-b.good{border-color:#c4e6d4;background:#fbfffd}
+.ev-b p + p,.ev-b p + .gates,.ev-b .io + p{margin-top:6px}
+.io{display:grid;grid-template-columns:90px 1fr;gap:4px 10px;font-size:12.5px;margin:6px 0}
+.io dt{color:var(--muted)}
+.io dd{margin:0;font-family:var(--mono);color:var(--ink);word-break:break-word}
+.io dd.bad{color:var(--red);font-weight:600}
+.io dd.good{color:var(--green);font-weight:600}
+.ev-f{display:flex;gap:4px 14px;flex-wrap:wrap;margin-top:6px;font-size:12px;color:var(--muted)}
+.ev-f code{color:var(--ink-2)}
+.ev-f .failed{color:var(--red);font-weight:600}
+
+/* side panel */
+.panel h2{font-size:13px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--ink-2)}
+.esc-row{padding:12px 18px;border-bottom:1px solid var(--line-2)}
+.esc-row:last-child{border-bottom:0}
+.esc-row .top{display:flex;justify-content:space-between;align-items:baseline;gap:10px}
+.esc-row .top span:first-child{font-size:13px;color:var(--muted);font-weight:500}
+.esc-row p{font-size:12.5px;color:var(--muted);margin-top:4px}
+.esc-row.zero .sol{color:var(--faint)}
+.payout{display:flex;justify-content:space-between;gap:8px;align-items:center;font-size:12.5px;padding:5px 0}
+.payout + .payout{border-top:1px dashed var(--line)}
+.countdown{font:600 30px/1.1 var(--mono);letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+.countdown.done{color:var(--muted);font-size:20px}
+.bar{height:6px;border-radius:3px;background:#ececef;overflow:hidden;margin:10px 0 8px}
+.bar i{display:block;height:100%;background:var(--pink);transition:width 1s linear}
+.act-panel .who-as{font-size:12.5px;color:var(--muted);margin-bottom:10px}
+.act-panel .why{font-size:12.5px;color:var(--ink-2);margin-top:10px}
+.act-panel .why.no{color:var(--amber)}
+.act-panel hr{border:0;border-top:1px solid var(--line);margin:16px 0}
+
+/* disputes feed */
+.feed-tabs{display:flex;gap:2px;border-bottom:1px solid var(--line);margin-bottom:16px}
+.feed-tabs a{padding:10px 14px;color:var(--muted);font-weight:600;border-bottom:3px solid transparent;margin-bottom:-1px;text-decoration:none}
+.feed-tabs a:hover{color:var(--ink)}
+.feed-tabs a[aria-current="page"]{color:var(--ink);border-bottom-color:var(--pink)}
+.feed-tabs .n{font-weight:500;color:var(--faint);margin-left:4px}
+.hx-layout{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:16px;align-items:start}
+.hx{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:6px 14px;padding:16px 18px;border-bottom:1px solid var(--line)}
+.hx:last-child{border-bottom:0}
+.hx .av{grid-row:span 3}
+.hx-line{font-size:13.5px;color:var(--ink-2)}
+.hx-line a{font-weight:600}
+.hx-amt{text-align:right;grid-row:span 2}
+.hx-amt .sub{display:block;margin-top:2px}
+.hx-body{grid-column:2 / 4;display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.hx-input{grid-column:2 / 4;font-family:var(--mono);font-size:12.5px;background:#f6f6f8;border:1px solid var(--line);border-radius:3px;padding:7px 10px;color:var(--ink);word-break:break-word}
+.hx-input span{color:var(--muted)}
+.hx-foot{grid-column:2 / 4;font-size:12px;color:var(--muted);display:flex;gap:4px 14px;flex-wrap:wrap}
+.aside-note{font-size:13px;color:var(--ink-2)}
+.aside-note p + p{margin-top:8px}
+.aside-note code,.ev-b code{overflow-wrap:anywhere}
+
+/* leaderboard */
+.rank{font-weight:800;font-size:15px;width:44px;color:var(--ink-2);font-variant-numeric:tabular-nums}
+.rank.top{color:var(--pink)}
+.rep{font-weight:700;font-variant-numeric:tabular-nums}
+.meter{display:inline-block;width:60px;height:5px;background:#ececef;border-radius:3px;vertical-align:middle;margin-left:8px;overflow:hidden}
+.meter i{display:block;height:100%;background:var(--ink)}
+
+/* dialog */
+dialog{border:0;padding:0;border-radius:6px;width:min(580px,calc(100vw - 32px));max-height:calc(100vh - 48px);box-shadow:0 20px 60px rgba(0,0,0,.3);color:var(--ink)}
+dialog::backdrop{background:rgba(10,10,12,.55)}
+.dlg-h{padding:18px 20px 14px;border-bottom:1px solid var(--line);display:flex;gap:12px;align-items:flex-start}
+.dlg-h .eyebrow{font-size:11.5px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--pink)}
+.dlg-h h2{font-size:18px;margin-top:3px}
+.dlg-h h2 code{font-size:16px}
+.dlg-x{margin-left:auto;border:0;background:transparent;font-size:22px;line-height:1;width:32px;height:32px;flex:none;border-radius:var(--r);cursor:pointer;color:var(--muted)}
+.dlg-h h2,.dlg-b code{overflow-wrap:anywhere}
+.dlg-x:hover{background:#f0f0f2;color:var(--ink)}
+.dlg-b{padding:16px 20px;font-size:13.5px;color:var(--ink-2);overflow:auto}
+.dlg-b h3{font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);margin:16px 0 6px}
+.dlg-b h3:first-child{margin-top:0}
+.acc{width:100%;border-collapse:collapse;font-size:12.5px}
+.acc td{padding:6px 0;border-bottom:1px solid var(--line-2);vertical-align:top}
+.acc td:nth-child(2){font-family:var(--mono);padding:6px 10px}
+.acc td:last-child{text-align:right;color:var(--muted);white-space:nowrap}
+.moves{list-style:none;margin:0;padding:0}
+.moves li{display:flex;gap:10px;align-items:center;padding:7px 0;border-bottom:1px solid var(--line-2);flex-wrap:wrap}
+.moves .arrow{color:var(--faint)}
+.moves .cond{flex-basis:100%;font-size:12px;color:var(--muted)}
+#newb .field select{width:100%}
+#newb-rules .fn{display:block;margin:10px 0 4px;overflow-wrap:anywhere}
+.pick{display:flex;gap:10px;align-items:flex-start;padding:8px 0;border-bottom:1px solid var(--line-2);cursor:pointer;color:var(--ink)}
+.pick input{margin-top:3px;accent-color:var(--pink)}
+.pick .rid{font-size:12px;font-weight:700;color:var(--muted);min-width:22px;margin-top:1px}
+.state-note{margin-top:14px;padding:10px 12px;border-radius:var(--r);background:#f6f6f8;border:1px solid var(--line);font-size:13px}
+.state-note.no{background:var(--amber-bg);border-color:#f0d9a3;color:#5e3d00}
+.state-note.ok{background:var(--green-bg);border-color:#bfe3cf;color:#0a5a3c}
+.dlg-f{padding:14px 20px;border-top:1px solid var(--line);display:flex;align-items:center;gap:12px;background:#fbfbfc;border-radius:0 0 6px 6px}
+.dlg-f p{font-size:12.5px;color:var(--ink-2);font-weight:600}
+.dlg-f .btn{margin-left:auto}
+
+footer.foot{border-top:1px solid var(--line);background:#fff;color:var(--muted);font-size:12.5px}
+footer.foot .wrap{padding-top:18px;padding-bottom:22px;display:flex;gap:8px 24px;flex-wrap:wrap;justify-content:space-between}
+footer.foot b{color:var(--ink);font-weight:800;letter-spacing:-.02em}
+
+/* responsive */
+@media (max-width:1000px){
+  .detail,.hx-layout{grid-template-columns:minmax(0,1fr)}
+  .side{position:static;order:-1}
+  .stats{grid-template-columns:repeat(2,1fr)}
+  .stat:nth-child(2){border-right:0}
+  .stat:nth-child(-n+2){border-bottom:1px solid var(--line)}
+}
+@media (max-width:760px){
+  .wrap,.topbar-in{padding-left:16px;padding-right:16px}
+  .topbar-in{gap:0 12px;padding-top:8px}
+  .mainnav{order:3;width:100%;margin:0 -12px;min-height:42px}
+  .top-right{gap:8px}
+  .role-txt,.chip-devnet,.hide-sm{display:none}
+  .page{padding-top:20px}
+  .page-head h1{font-size:22px}
+  .report-head{grid-template-columns:1fr;padding:16px}
+  .reward-box{text-align:left;border-left:0;padding-left:0;border-top:1px solid var(--line);padding-top:12px}
+  .report-head h1{font-size:20px}
+  .stepper{padding:14px 8px 16px}
+  .stepper li{font-size:11px;padding:0 2px}
+  .stepper small{display:none}
+  .tbl.stack thead{display:none}
+  .tbl.stack colgroup{display:none}
+  .tbl.stack,.tbl.stack tbody,.tbl.stack tr,.tbl.stack td{display:block;width:100%}
+  .tbl.stack tr{padding:12px 16px;border-bottom:1px solid var(--line)}
+  .tbl.stack tr:last-child{border-bottom:0}
+  .tbl.stack td{border:0;padding:5px 0;display:flex;justify-content:space-between;align-items:center;gap:12px;text-align:right}
+  .tbl.stack td::before{content:attr(data-label);font-size:11.5px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);font-weight:600;text-align:left;flex:none}
+  .tbl.stack td.first{display:block;text-align:left;padding-bottom:8px}
+  .tbl.stack td.first::before{display:none}
+  .tbl.stack td.cta{padding-top:10px}
+  .tbl.stack td.cta::before{display:none}
+  .tbl.stack td.cta .btn{width:100%}
+  .tbl.stack td.empty{display:block;text-align:center;padding:16px 0}
+  .tbl.stack td.empty::before{display:none}
+  .buyer-cell{text-align:right}
+  .kv{grid-template-columns:1fr}
+  .kv dt{border-bottom:0;padding-bottom:0}
+  .rules li{grid-template-columns:24px minmax(0,1fr);padding:11px 16px}
+  .rules li .tag,.rules li .pill{grid-column:2;justify-self:start}
+  .gate-row .lbl{width:100%}
+  .cand-h .who{margin-left:0}
+  .ev-h time{margin-left:0;width:100%}
+  .tl{padding:8px 12px 4px}
+  .tl::before{left:27px}
+  .hx{grid-template-columns:auto minmax(0,1fr);padding:14px 16px}
+  .hx .av{grid-row:auto}
+  .hx-amt{grid-row:auto;grid-column:2;text-align:left}
+  .hx-body,.hx-input,.hx-foot{grid-column:1 / 3}
+  .filters{padding:12px 16px}
+  .filter-primary .field{flex:1 1 140px}
+  .filter-primary .field:first-child{flex-basis:100%}
+  .seg{width:100%}
+  .seg button{flex:1 1 auto;padding:0 6px;font-size:12px;white-space:nowrap}
+  .card-h,.card-b,.esc-row{padding-left:16px;padding-right:16px}
+  .dlg-f{flex-wrap:wrap}
+  .dlg-f .btn{margin-left:0;width:100%}
+  .acc td:last-child{white-space:normal}
+}
+@media (max-width:420px){
+  .brand{font-size:19px}
+  .top-right .btn{padding:0 10px}
+  .role select{padding-right:24px;max-width:118px}
+  .stats{grid-template-columns:1fr 1fr}
+  .stat dd{font-size:17px}
+}
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{transition:none !important;animation:none !important;scroll-behavior:auto !important}
+}
+</style>
+</head>
+<body>
+<svg aria-hidden="true" focusable="false" width="0" height="0" style="position:absolute">
+  <defs>
+    <linearGradient id="solgrad" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0" stop-color="#9945ff"/>
+      <stop offset="1" stop-color="#14f195"/>
+    </linearGradient>
+    <symbol id="solg" viewBox="0 0 24 20">
+      <path fill="url(#solgrad)" d="M5 1h18l-4 4H1zM1 8h18l4 4H5zM5 15h18l-4 4H1z"/>
+    </symbol>
+  </defs>
+</svg>
+
+<a class="skip" href="#main" id="skip">Skip to content</a>
+<header class="topbar">
+  <div class="topbar-in">
+    <a class="brand" href="#/bounties">LawBounty</a>
+    <nav class="mainnav" aria-label="Main">
+      <a href="#/bounties" data-nav="bounties">Bounties</a>
+      <a href="#/disputes" data-nav="disputes">Disputes</a>
+      <a href="#/leaderboard" data-nav="leaderboard">Leaderboard</a>
+    </nav>
+    <div class="top-right">
+      <span class="chip-devnet" title="Demo only. Nothing on this page talks to devnet."><i aria-hidden="true"></i>devnet · demo</span>
+      <label class="role"><span class="role-txt">Viewing as</span>
+        <select id="role" aria-label="Viewing as">
+          <option value="buyer">Buyer</option>
+          <option value="author">Author</option>
+          <option value="runner">Runner</option>
+          <option value="challenger" selected>Challenger</option>
+        </select>
+      </label>
+      <button type="button" class="btn btn-line btn-sm" data-wallet>Connect wallet</button>
+    </div>
+  </div>
+</header>
+<div class="notice" role="note">
+  <div class="wrap"><span class="dot-off" aria-hidden="true"></span><span><b>Demo data. Not connected to Solana devnet.</b> <span class="hide-sm">Addresses, signatures and slots are invented.</span></span></div>
+</div>
+
+<main id="main" tabindex="-1"></main>
+
+<footer class="foot">
+  <div class="wrap">
+    <span><b>LawBounty</b> &nbsp;Pay for code without trusting whoever judges it.</span>
+    <span>Gates run off-chain. On-chain, a dispute checks one rule against one input.</span>
+  </div>
+</footer>
+
+<dialog id="dlg" aria-labelledby="dlg-title">
+  <div class="dlg-h">
+    <div>
+      <p class="eyebrow" id="dlg-eyebrow">Transaction preview</p>
+      <h2 id="dlg-title"></h2>
+    </div>
+    <button type="button" class="dlg-x" data-close aria-label="Close">&times;</button>
+  </div>
+  <div class="dlg-b" id="dlg-body"></div>
+  <div class="dlg-f">
+    <p>This demo does not sign transactions. Nothing is sent.</p>
+    <button type="button" class="btn btn-pink" data-close>Close</button>
+  </div>
+</dialog>
+
+<script>
+"use strict";
+(function () {
+
+/* ---------- helpers ---------- */
+const LOAD = Date.now();
+const H = 3600e3, MIN = 60e3;
+const B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+const HEX = "0123456789abcdef";
+function rng(seed) {
+  let h = 2166136261;
+  for (let i = 0; i < seed.length; i++) { h ^= seed.charCodeAt(i); h = Math.imul(h, 16777619); }
+  h = (h >>> 0) || 1;
+  return function () { h ^= h << 13; h >>>= 0; h ^= h >>> 17; h ^= h << 5; h >>>= 0; return h / 4294967296; };
+}
+function pick(alpha, seed, n) { const r = rng(seed); let s = ""; for (let i = 0; i < n; i++) s += alpha[Math.floor(r() * alpha.length)]; return s; }
+const addr = (k) => pick(B58, "addr:" + k, 44);
+const sig = (k) => pick(B58, "sig:" + k, 88);
+const hex = (k) => pick(HEX, "hex:" + k, 64);
+const short = (v, a, b) => v.slice(0, a || 4) + "…" + v.slice(-(b || 4));
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const pad = (n) => String(n).padStart(2, "0");
+const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const T = (s) => Date.parse(s);
+function fmtTime(ms) { const d = new Date(ms); return MON[d.getUTCMonth()] + " " + d.getUTCDate() + ", " + pad(d.getUTCHours()) + ":" + pad(d.getUTCMinutes()) + " UTC"; }
+function fmtDate(ms) { const d = new Date(ms); return MON[d.getUTCMonth()] + " " + d.getUTCDate() + ", " + d.getUTCFullYear(); }
+function fmtDur(ms) { if (ms <= 0) return "00:00:00"; const s = Math.floor(ms / 1000); return pad(Math.floor(s / 3600)) + ":" + pad(Math.floor(s / 60) % 60) + ":" + pad(s % 60); }
+function ago(ms) {
+  const d = Date.now() - ms;
+  if (d < 0) return "in " + fmtDur(-d);
+  const m = Math.floor(d / MIN);
+  if (m < 60) return m <= 1 ? "1 minute ago" : m + " minutes ago";
+  const h = Math.floor(m / 60);
+  if (h < 24) return h === 1 ? "1 hour ago" : h + " hours ago";
+  const dd = Math.floor(h / 24);
+  return dd === 1 ? "1 day ago" : dd + " days ago";
+}
+const SLOT0 = T("2026-11-01T00:00:00Z");
+const slotAt = (ms) => (341000000 + Math.floor((ms - SLOT0) / 400)).toLocaleString("en-US");
+function fmtSol(v) { return String(Math.round(v * 1000) / 1000); }
+function sol(v, cls) {
+  return '<span class="sol ' + (cls || "") + '"><svg class="sol-g" aria-hidden="true" focusable="false"><use href="#solg"></use></svg><span>' + fmtSol(v) + '</span><span class="sol-u">SOL</span></span>';
+}
+function hue(s) { let h = 0; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) % 360; return h; }
+
+/* ---------- people (addresses are generated, not real) ---------- */
+const PEOPLE = {
+  b1: { opened: 14, paidPct: 93 }, b2: { opened: 6, paidPct: 100 }, b3: { opened: 31, paidPct: 87 },
+  b4: { opened: 3, paidPct: 67 }, b5: { opened: 9, paidPct: 89 },
+};
+const ROLE_NAME = { buyer: "Buyer", author: "Author", runner: "Runner", challenger: "Challenger", program: "Program" };
+const PROGRAM_ID = addr("program");
+function A(key) { return key === "program" ? PROGRAM_ID : addr(key); }
+function avatar(key, cls) {
+  if (key === "program") return '<span class="av prog ' + (cls || "") + '" aria-hidden="true">P</span>';
+  const a = A(key);
+  return '<span class="av ' + (cls || "") + '" style="background:hsl(' + hue(a) + ' 42% 32%)" aria-hidden="true">' + esc(a.slice(0, 2)) + "</span>";
+}
+function addrEl(key) {
+  if (key === "program") return '<span class="addr" title="' + PROGRAM_ID + '">Escrow program</span>';
+  const a = A(key);
+  return '<span class="addr" title="' + a + '">' + short(a) + "</span>";
+}
+function who(key, cls) { return '<span class="who">' + avatar(key, cls || "sm") + addrEl(key) + "</span>"; }
+
+/* ---------- bounties ---------- */
+const GATES = ["Protected files", "Hidden tests", "Types", "Properties", "Fuzz"];
+const SL_INPUT = "current=0, target=-2, max_speed=1, max_step=1";
+const signature = (name, params, returns) => ({ name, params, returns });
+const signatureText = (s) => s.name + "(" + s.params.join(", ") + ") -> " + s.returns;
+const rule = (text, gate, kind = "single") => ({ text, gate, kind });
+
+const BOUNTIES = [
+  { id: "B-1042", task: "speed-limiter", title: "Limit the speed command of a mobile robot", domain: "Robotics",
+    buyer: "b1", reward: 2, bond: 0.5, windowH: 24, state: "paid", story: "speed",
+    signatures: [signature("limit_speed", ["current: int", "target: int", "max_speed: int", "max_step: int"], "int")],
+    rules: [rule("The command never exceeds the maximum speed.", "properties"),
+      rule("The command never changes by more than one step per tick.", "properties"),
+      rule("The command never moves the robot away from its target.", "properties")] },
+  { id: "B-1047", task: "01-truncate-utf8", title: "Truncate a string to a byte budget", domain: "Text",
+    buyer: "b2", reward: 1.2, bond: 0.3, windowH: 24, state: "window", remaining: 17 * H + 42 * MIN + 10e3,
+    author: "a3", runner: "r2", signatures: [signature("truncate", ["text: str", "max_bytes: int"], "str")],
+    rules: [rule("The output is always valid UTF-8.", "fuzz"), rule("The output is never longer than max_bytes bytes.", "properties"),
+      rule("The output is always a prefix of the input.", "properties")],
+    disputes: [{ upheld: false, who: "c2", rule: 0, input: 'text="é", max_bytes=1', out: '""', afterH: 2.5 }] },
+  { id: "B-1049", task: "02-rle-codec", title: "Run-length encode and decode arbitrary bytes", domain: "Codecs",
+    buyer: "b3", reward: 1.5, bond: 0.4, windowH: 48, state: "open", base: LOAD - 5 * H - 12 * MIN,
+    signatures: [signature("encode", ["data: bytes"], "bytes"), signature("decode", ["data: bytes"], "bytes")],
+    rules: [rule("decode(encode(data)) always returns data.", "fuzz", "rerun"),
+      rule("Across a sequence of calls, the combined encoded length never exceeds twice the total input length.", "fuzz", "rerun")] },
+  { id: "B-1038", task: "03-query-string", title: "Parse and build URL query strings", domain: "Web",
+    buyer: "b3", reward: 0.8, bond: 0.4, windowH: 24, state: "disputed", base: T("2026-11-22T08:30:00Z"),
+    author: "a1", runner: "r3",
+    signatures: [signature("build", ["pairs: list[tuple[str, str]]"], "str"), signature("parse", ["query: str"], "list[tuple[str, str]]")],
+    rules: [rule("parse(build(pairs)) always returns pairs.", "properties", "rerun"),
+      rule("build never emits an unescaped reserved character from a key or value.", "fuzz")],
+    disputes: [{ upheld: true, who: "c3", rule: 1, input: 'pairs=[("k", "a&b")]', out: '"k=a&b"', afterH: 15 }] },
+  { id: "B-1051", task: "pwm-clamp", title: "Clamp a motor PWM duty cycle", domain: "Robotics",
+    buyer: "b4", reward: 0.6, bond: 0.2, windowH: 12, state: "signed", base: LOAD - 26 * H,
+    author: "a4", signatures: [signature("clamp_duty", ["requested: int"], "int")],
+    rules: [rule("The duty cycle never leaves the range 0 to 100.", "properties"), rule("An input already in range is never changed.", "properties")] },
+  { id: "B-1044", task: "limit-switch-debounce", title: "Debounce a limit-switch signal", domain: "Robotics",
+    buyer: "b1", reward: 1, bond: 0.25, windowH: 12, state: "window", remaining: 9 * MIN + 30e3,
+    author: "a5", runner: "r3", signatures: [signature("debounce", ["samples: list[bool]", "ticks: int"], "list[bool]")],
+    rules: [rule("The output never changes twice within the debounce interval.", "properties"),
+      rule("An input held stable for the full interval is always reflected in the output.", "properties")] },
+  { id: "B-1033", task: "sensor-frame", title: "Parse a fixed-width sensor frame", domain: "Robotics",
+    buyer: "b5", reward: 0.9, bond: 0.25, windowH: 24, state: "paid", base: T("2026-11-18T11:05:00Z"),
+    author: "a3", runner: "r4", signatures: [signature("parse_frame", ["frame: str"], "Reading | None")],
+    rules: [rule("A reading never falls outside the declared sensor range.", "properties"), rule("A malformed frame never yields a reading.", "fuzz")],
+    disputes: [{ upheld: false, who: "c8", rule: 0, input: 'frame="T+99999"', out: "None", afterH: 6 }] },
+  { id: "B-1053", task: "merge-intervals", title: "Merge overlapping time intervals", domain: "Algorithms",
+    buyer: "b2", reward: 0.5, bond: 0.15, windowH: 24, state: "open", base: LOAD - 50 * MIN,
+    signatures: [signature("merge", ["intervals: list[tuple[int, int]]"], "list[tuple[int, int]]")],
+    rules: [rule("Output intervals never overlap.", "properties"), rule("Every point covered by the input is covered by the output.", "properties")] },
+  { id: "B-1055", task: "invoice-total", title: "Compute an invoice total with tax", domain: "Billing",
+    buyer: "b5", reward: 1.4, bond: 0.35, windowH: 24, state: "open", base: LOAD - 2 * H - 20 * MIN,
+    signatures: [signature("invoice_total", ["lines: list[tuple[int, int]]", "tax_bps: int"], "int")],
+    rules: [rule("The total is never negative.", "properties"), rule("The total is never lower than the sum of the lines.", "properties"),
+      rule("An invoice with no lines never totals more than zero.", "properties"),
+      rule("The tax never exceeds tax_bps of the subtotal, rounded up to one cent.", "properties")] },
+  { id: "B-1056", task: "discount-rules", title: "Apply a coupon without breaking the price floor", domain: "Sales",
+    buyer: "b4", reward: 0.7, bond: 0.2, windowH: 24, state: "open", base: LOAD - 95 * MIN,
+    signatures: [signature("apply_coupon", ["price: int", "coupon_bps: int", "floor: int"], "int")],
+    rules: [rule("The final price never exceeds the list price.", "properties"), rule("The final price never falls below the floor.", "properties"),
+      rule("A coupon of zero never changes the price.", "properties")] },
+].map((b) => ({ language: "Python", ...b }));
+const BY_ID = Object.create(null);
+BOUNTIES.forEach((b) => { BY_ID[b.id] = b; });
+
+function buildSpeed(b) {
+  b.openedAt = T("2026-11-25T10:12:00Z");
+  b.windowEnd = T("2026-11-27T14:02:00Z");
+  b.windowStart = T("2026-11-26T14:02:00Z");
+  b.paidAt = T("2026-11-27T14:09:00Z");
+  b.author = "a2"; b.runner = "r2";
+  b.candidates = [
+    { n: 1, author: "a1", runner: "r1", status: "voided", verdict: ["pass", "pass", "pass", "pass", "pass"],
+      rerun: ["pass", "pass", "pass", "fail", "skip"], brokenRule: 2,
+      note: "Overturned on-chain. Rule R3 broke on one input, so the runner's 0.5 SOL bond went to the challenger and this candidate was voided. The reward stayed locked." },
+    { n: 2, author: "a2", runner: "r2", status: "paid", verdict: ["pass", "pass", "pass", "pass", "pass"],
+      note: "A dispute with the same input was rejected: the candidate returned -1 and the rule held. Paid when the window closed." },
+  ];
+  b.events = [
+    { kind: "open", who: "b1", t: b.openedAt },
+    { kind: "submit", who: "a1", t: T("2026-11-25T15:40:00Z"), cand: 1 },
+    { kind: "verdict", who: "r1", t: T("2026-11-25T18:05:00Z"), cand: 1 },
+    { kind: "challenge", who: "c1", t: T("2026-11-26T09:31:00Z"), cand: 1, upheld: true, rule: 2, input: SL_INPUT, out: "1", runner: "r1",
+      explain: "The robot was told to reverse and the command drives it forward." },
+    { kind: "award", who: "program", t: T("2026-11-26T09:31:00Z"), cand: 1, challenger: "c1", runner: "r1", sameTx: 3 },
+    { kind: "submit", who: "a2", t: T("2026-11-26T13:20:00Z"), cand: 2 },
+    { kind: "verdict", who: "r2", t: b.windowStart, cand: 2 },
+    { kind: "challenge", who: "c4", t: T("2026-11-26T16:48:00Z"), cand: 2, upheld: false, rule: 2, input: SL_INPUT, out: "-1", runner: "r2",
+      explain: "The command moves towards the target, so the rule holds." },
+    { kind: "close", who: "program", t: b.windowEnd },
+    { kind: "finalize", who: "a2", t: b.paidAt, author: "a2", runner: "r2" },
+  ];
+}
+
+function buildGeneric(b) {
+  const ev = [], cands = [];
+  let tOpen, tSub, tVer;
+  if (b.state === "window") {
+    b.windowEnd = LOAD + b.remaining;
+    tVer = b.windowEnd - b.windowH * H; tSub = tVer - 3 * H; tOpen = tSub - 20 * H;
+  } else { tOpen = b.base; tSub = tOpen + 20 * H; tVer = tSub + 3 * H; }
+  b.openedAt = tOpen;
+  ev.push({ kind: "open", who: b.buyer, t: tOpen });
+  if (b.state !== "open") {
+    ev.push({ kind: "submit", who: b.author, t: tSub, cand: 1 });
+    if (b.state === "signed") {
+      cands.push({ n: 1, author: b.author, status: "review", verdict: null, note: "Signed by its author. Waiting for a runner to post a bonded verdict." });
+    } else {
+      b.windowStart = tVer;
+      if (!b.windowEnd) b.windowEnd = tVer + b.windowH * H;
+      ev.push({ kind: "verdict", who: b.runner, t: tVer, cand: 1 });
+      let voided = false;
+      (b.disputes || []).forEach((d) => {
+        const t = tVer + d.afterH * H;
+        const i = ev.length;
+        ev.push({ kind: "challenge", who: d.who, t, cand: 1, upheld: d.upheld, rule: d.rule, input: d.input, out: d.out, runner: b.runner });
+        if (d.upheld) { voided = true; b.voidedAt = t; ev.push({ kind: "award", who: "program", t, cand: 1, challenger: d.who, runner: b.runner, sameTx: i }); }
+      });
+      const c = { n: 1, author: b.author, runner: b.runner, verdict: ["pass", "pass", "pass", "pass", "pass"] };
+      if (voided) {
+        const d = b.disputes.find((x) => x.upheld);
+        const failedGate = b.rules[d.rule].gate;
+        const failedIndex = GATES.findIndex((g) => g.toLowerCase() === failedGate);
+        c.status = "voided"; c.brokenRule = d.rule;
+        c.rerun = GATES.map((_, i) => i < failedIndex ? "pass" : i === failedIndex ? "fail" : "skip");
+        c.note = "Overturned on-chain. Rule R" + (d.rule + 1) + " broke on one input. The bond went to the challenger and the reward stays locked for a new candidate.";
+      } else if (b.state === "paid") {
+        c.status = "paid"; c.note = "The window closed with no upheld dispute. Paid to the author.";
+        b.paidAt = b.windowEnd + 7 * MIN;
+        ev.push({ kind: "close", who: "program", t: b.windowEnd });
+        ev.push({ kind: "finalize", who: b.author, t: b.paidAt, author: b.author, runner: b.runner });
+      } else {
+        c.status = "window"; c.note = "Verdict bonded. Anyone can send one input that breaks a rule before the window closes.";
+      }
+      cands.push(c);
+    }
+  }
+  b.events = ev; b.candidates = cands;
+}
+BOUNTIES.forEach((b) => { if (b.story === "speed") buildSpeed(b); else buildGeneric(b); });
+BOUNTIES.forEach((b) => {
+  b.events.forEach((e, i) => {
+    e.ix = { open: "open_bounty", submit: "submit_candidate", verdict: "post_verdict", challenge: "challenge_counterexample", finalize: "finalize_and_pay" }[e.kind] || null;
+    e.sig = e.kind === "award" ? b.events[e.sameTx].sig : e.kind === "close" ? null : sig(b.id + ":" + i);
+    e.failed = e.kind === "challenge" && !e.upheld;
+  });
+  b.digests = [
+    ["Base code", hex(b.id + ":base")], ["Hidden tests", hex(b.id + ":tests")],
+    ["Gates image", hex(b.id + ":image")], ["Property (Rust)", hex(b.id + ":prop")],
+  ];
+  b.pda = addr(b.id + ":bounty"); b.vault = addr(b.id + ":vault"); b.bondVault = addr(b.id + ":bond");
+});
+
+/* disputes feed: every challenge event across bounties */
+const DISPUTES = [];
+BOUNTIES.forEach((b) => b.events.forEach((e) => { if (e.kind === "challenge") DISPUTES.push({ b, e }); }));
+DISPUTES.sort((x, y) => y.e.t - x.e.t);
+DISPUTES.forEach((d, i) => { d.id = "D-" + (318 - i); });
+
+/* leaderboard (demo numbers, all time) */
+const CHALLENGERS = [
+  { k: "c1", upheld: 7, rejected: 2, won: 3.4 }, { k: "c2", upheld: 5, rejected: 1, won: 2.75 },
+  { k: "c3", upheld: 4, rejected: 1, won: 1.9 }, { k: "c4", upheld: 3, rejected: 3, won: 1.2 },
+  { k: "c5", upheld: 2, rejected: 0, won: 0.9 }, { k: "c6", upheld: 2, rejected: 1, won: 0.65 },
+  { k: "c7", upheld: 1, rejected: 0, won: 0.5 }, { k: "c8", upheld: 1, rejected: 4, won: 0.25 },
+];
+const RUNNERS = [
+  { k: "r2", survived: 40, overturned: 1, lost: 0.5 }, { k: "r4", survived: 33, overturned: 0, lost: 0 },
+  { k: "r3", survived: 25, overturned: 2, lost: 0.8 }, { k: "r5", survived: 19, overturned: 0, lost: 0 },
+  { k: "r1", survived: 16, overturned: 6, lost: 2.6 }, { k: "r6", survived: 11, overturned: 1, lost: 0.25 },
+  { k: "r7", survived: 8, overturned: 0, lost: 0 }, { k: "r8", survived: 3, overturned: 2, lost: 0.6 },
+];
+
+/* ---------- state ---------- */
+const STATE = {
+  open: { label: "Open", cls: "p-blue", step: 1 },
+  signed: { label: "Candidate signed", cls: "p-violet", step: 2 },
+  window: { label: "Window open", cls: "p-amber", step: 3 },
+  ready: { label: "Ready to pay", cls: "p-teal", step: 4 },
+  disputed: { label: "Disputed", cls: "p-red", step: 1 },
+  paid: { label: "Paid", cls: "p-green", step: 5 },
+};
+function stateOf(b) { return b.state === "window" && b.windowEnd - Date.now() <= 0 ? "ready" : b.state; }
+function pill(b) { const s = STATE[stateOf(b)]; return '<span class="pill ' + s.cls + '">' + s.label + "</span>"; }
+let role = "challenger";
+try { const r = localStorage.getItem("harness-role"); if (r && ROLE_NAME[r]) role = r; } catch (e) { /* storage may be blocked */ }
+
+/* ---------- bounties page ---------- */
+const numberLabel = (n, singular, plural = singular + "s") => n + " " + (Number(n) === 1 ? singular : plural);
+const yesNo = (value) => value ? "yes" : "no";
+const FACETS = {
+  domain: { label: "Domain", values: (b) => [b.domain] },
+  language: { label: "Language", values: (b) => [b.language] },
+  rules: { label: "Rule count", values: (b) => [b.rules.length], text: (n) => numberLabel(n, "rule") },
+  kind: { label: "Rule kind", values: (b) => b.rules.map((r) => r.kind),
+    text: (v) => v === "single" ? "On-chain" : "Full re-run" },
+  gate: { label: "Catching gate", values: (b) => b.rules.map((r) => r.gate),
+    text: (v) => v === "fuzz" ? "Fuzz" : "Properties" },
+  arity: { label: "Signature arity", values: (b) => b.signatures.map((s) => s.params.length),
+    text: (n) => numberLabel(n, "arg") },
+  tier: { label: "Reward tier", values: (b) => [b.reward < 1 ? "under-1" : b.reward < 2 ? "1-to-2" : "2-plus"],
+    text: (v) => ({ "under-1": "<1 SOL", "1-to-2": "1–<2 SOL", "2-plus": "≥2 SOL" })[v] },
+  ratio: { label: "Bond / reward", values: (b) => [Math.round(100 * b.bond / b.reward) + "%"],
+    text: (v) => v + " bond" },
+  window: { label: "Window length", values: (b) => [b.windowH], text: (n) => n + " h" },
+  disputes: { label: "Dispute history", values: (b) => [yesNo(b.events.some((e) => e.kind === "challenge"))],
+    text: (v) => v === "yes" ? "Has disputes" : "No disputes" },
+  candidates: { label: "Candidate count", values: (b) => [b.candidates.length],
+    text: (n) => numberLabel(n, "candidate") },
+};
+function deriveTags(b) {
+  return Object.entries(FACETS).flatMap(([key, facet]) => [...new Set(facet.values(b).map(String))].map((value) =>
+    ({ key, value, label: facet.text ? facet.text(value) : value })));
+}
+const BOUNTY_TAGS = new Map(BOUNTIES.map((b) => [b, deriveTags(b)]));
+const SHOW = [["all", "All"], ["take", "Needs a candidate"], ["check", "Window open"]];
+const SORT_COLUMNS = [
+  { key: "title", label: "Bounty", sortLabel: "Bounty title", value: (b) => b.title },
+  { key: "buyer", label: "Buyer", sortLabel: "Buyer payout rate", value: (b) => PEOPLE[b.buyer].paidPct, descFirst: true },
+  { key: "reward", label: "Reward", sortLabel: "Reward", value: (b) => b.reward, num: true, descFirst: true },
+  { key: "bond", label: "Min bond", sortLabel: "Min bond", value: (b) => b.bond, num: true },
+  { key: "window", label: "Window", sortLabel: "Window length", value: (b) => b.windowH },
+  { key: "state", label: "State", sortLabel: "State", value: (b) => STATE[stateOf(b)].label },
+];
+const newest = (a, b) => b.openedAt - a.openedAt || b.id.localeCompare(a.id);
+const closingAt = (b) => b.state === "window" ? b.windowEnd : Infinity;
+const SORTS = {
+  new: { label: "Newest", compare: newest },
+  closing: { label: "Window closing soonest", compare: (a, b) => closingAt(a) - closingAt(b) },
+};
+function columnSortKey(column, direction) {
+  return column.key === "reward" && direction === "descending" ? "reward" : column.key + "-" + direction;
+}
+for (const column of SORT_COLUMNS) {
+  const { sortLabel, value, key } = column;
+  const alphabetical = key === "title" || key === "state";
+  for (const direction of ["ascending", "descending"]) {
+    const asc = direction === "ascending";
+    const order = alphabetical ? (asc ? "A–Z" : "Z–A") : (asc ? "low to high" : "high to low");
+    SORTS[columnSortKey(column, direction)] = {
+      label: key === "reward" && !asc ? "Highest reward" : sortLabel + " · " + order,
+      column: key, direction,
+      compare(a, b) {
+        const x = value(a), y = value(b);
+        const comparison = alphabetical ? x.localeCompare(y) : x - y;
+        return asc ? comparison : -comparison;
+      },
+    };
+  }
+}
+const FILTERS = {
+  show: { label: "Show", options: SHOW, defaultValue: "all" },
+  state: { label: "State", placeholder: "All states", options: Object.entries(STATE).map(([key, s]) => [key, s.label]) },
+  q: { label: "Search", type: "search", placeholder: "Task, title, rule or address" },
+  min: { label: "Min reward (SOL)", type: "number" },
+  max: { label: "Max reward (SOL)", type: "number" },
+  maxBond: { label: "Max bond (SOL)", type: "number" },
+  pending: { label: "Candidate awaiting verdict", options: [["yes", "Yes"], ["no", "No"]] },
+  minPayout: { label: "Min buyer payout (%)", type: "number", max: 100 },
+  sort: { label: "Sort by", defaultValue: "new", options: ["new", "reward", "closing", ...Object.keys(SORTS)
+    .filter((key) => !["new", "reward", "closing"].includes(key))].map((key) => [key, SORTS[key].label]) },
+};
+for (const [key, facet] of Object.entries(FACETS)) {
+  const values = new Map();
+  for (const tags of BOUNTY_TAGS.values()) {
+    for (const tag of tags) if (tag.key === key) values.set(tag.value, tag.label);
+  }
+  FILTERS[key] = {
+    label: facet.label, placeholder: key === "domain" ? "All domains" : "Any",
+    options: [...values].sort(([a], [b]) => a.localeCompare(b, "en", { numeric: true })),
+  };
+}
+FILTERS.kind.options.push(["offchain", "Full re-run only"]);
+const DEFAULT_FILTERS = Object.fromEntries(Object.entries(FILTERS).map(([key, field]) => [key, field.defaultValue ?? ""]));
+const MORE_FILTERS = ["min", "max", "maxBond", "window", "kind", "gate", "disputes", "pending",
+  "minPayout", "language", "rules", "arity", "tier", "ratio", "candidates"];
+let filt = { ...DEFAULT_FILTERS };
+let bountyListUrl = "#/bounties";
+
+function filterValue(key, value) {
+  const field = FILTERS[key];
+  if (field.options && !field.options.some(([v]) => v === value)) return DEFAULT_FILTERS[key];
+  if (field.type === "number" &&
+    (!/^(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?$/i.test(value) ||
+      !Number.isFinite(Number(value)) || Number(value) > (field.max ?? Infinity))) return "";
+  return value;
+}
+function readFilters(query) {
+  const params = new URLSearchParams(query);
+  return Object.fromEntries(Object.keys(FILTERS).map((key) => [key, filterValue(key, params.get(key) ?? "")]));
+}
+function bountiesUrl(filters) {
+  const params = new URLSearchParams();
+  for (const key of Object.keys(DEFAULT_FILTERS)) {
+    const value = filters[key];
+    if (value && value !== DEFAULT_FILTERS[key]) params.set(key, value);
+  }
+  const query = params.toString();
+  return "#/bounties" + (query ? "?" + query : "");
+}
+function filterField(key) {
+  const field = FILTERS[key];
+  const name = ' name="' + key + '"';
+  let control;
+  if (field.options) {
+    const options = field.defaultValue ? field.options : [["", field.placeholder || "Any"], ...field.options];
+    control = "<select" + name + ">" + options.map(([value, label]) =>
+      '<option value="' + esc(value) + '">' + esc(label) + "</option>").join("") + "</select>";
+  } else {
+    const attrs = field.type === "number" ? ' min="0" step="any" inputmode="decimal"' +
+      (field.max !== undefined ? ' max="' + field.max + '"' : "") : ' placeholder="' + field.placeholder + '"';
+    control = "<input" + name + ' type="' + field.type + '"' + attrs + ">";
+  }
+  return '<label class="field' + (key === "q" ? " grow" : "") + '">' + field.label + control + "</label>";
+}
+const PRIMARY_TAGS = ["domain", "kind", "gate"];
+const OPEN_TAGS = new Set(); // bounty ids whose tag list is expanded; survives re-renders
+function tagsHtml(b, baseFilters = {}, collapse = false) {
+  const html = ({ key, value, label }) =>
+    '<a class="tag facet-tag" data-facet="' + key + '" data-value="' + esc(value) + '" href="' +
+    esc(bountiesUrl({ ...baseFilters, [key]: value })) + '" aria-label="Filter by ' + esc(FACETS[key].label.toLowerCase() + " " + label) +
+    '" title="' + esc(FACETS[key].label) + '">' + esc(label) + "</a>";
+  const tags = BOUNTY_TAGS.get(b);
+  if (!collapse) return tags.map(html).join("");
+  // An active filter's tag stays visible so the row shows why it matched.
+  const shown = (t) => PRIMARY_TAGS.includes(t.key) || String(baseFilters[t.key] ?? "") === t.value;
+  const rest = tags.filter((t) => !shown(t));
+  const open = OPEN_TAGS.has(b.id);
+  return tags.filter(shown).map(html).join("") +
+    '<span class="tag-extra" id="tags-' + b.id + '"' + (open ? "" : " hidden") + ">" + rest.map(html).join("") + "</span>" +
+    '<button type="button" class="tag-more" data-tags-toggle="' + b.id + '" data-count="' + rest.length +
+    '" aria-expanded="' + open + '" aria-controls="tags-' + b.id + '">' + (open ? "Show less" : "+" + rest.length + " more") + "</button>";
+}
+
+function viewBounties() {
+  const locked = BOUNTIES.filter((b) => b.state !== "paid").reduce((s, b) => s + b.reward, 0);
+  const bonds = BOUNTIES.filter((b) => b.state === "window").reduce((s, b) => s + b.bond, 0);
+  const paid = BOUNTIES.filter((b) => b.state === "paid").reduce((s, b) => s + b.reward, 0);
+  const upheld = DISPUTES.filter((d) => d.e.upheld).length;
+  return '<div class="page wrap market">' +
+    '<div class="page-head"><div><h1 tabindex="-1">Bounties</h1><p>Each bounty locks its reward and the digests of its rules. An author is paid only after a bonded verdict survives the dispute window.</p></div>' +
+    '<button type="button" class="btn btn-pink" data-action="open_bounty">Open a bounty</button></div>' +
+    '<dl class="card stats">' +
+      '<div class="stat"><dt>Locked in escrow</dt><dd>' + sol(locked) + "</dd></div>" +
+      '<div class="stat"><dt>Bonds at stake</dt><dd>' + sol(bonds) + "</dd></div>" +
+      '<div class="stat"><dt>Paid to authors</dt><dd>' + sol(paid) + "</dd></div>" +
+      '<div class="stat"><dt>Disputes upheld</dt><dd>' + upheld + "</dd></div>" +
+    "</dl>" +
+    '<section class="card" aria-label="Bounty list">' +
+      '<form class="filters" id="filters" role="search" onsubmit="return false">' +
+        '<div class="filter-fields filter-primary"><div class="field"><span id="show-lbl">Show</span><div class="seg" role="group" aria-labelledby="show-lbl">' +
+          SHOW.map(([value, label]) => '<button type="button" data-show="' + value + '" aria-pressed="false">' + label + "</button>").join("") +
+        "</div></div>" + ["domain", "state", "q", "sort"].map(filterField).join("") + "</div>" +
+        '<details class="more-filters"><summary>More filters</summary><div class="filter-fields">' + MORE_FILTERS.map(filterField).join("") + "</div></details>" +
+      "</form>" +
+      '<div class="results-bar"><p class="result-count" id="count" aria-live="polite"></p><div class="active-filters" id="active-filters"></div></div>' +
+      '<table class="tbl stack bounty-table"><colgroup><col><col class="col-buyer"><col class="col-reward"><col class="col-bond"><col class="col-window"><col class="col-state"><col class="col-action"></colgroup>' +
+      "<thead><tr>" + SORT_COLUMNS.map(({ key, label, sortLabel, num }) =>
+        '<th scope="col"' + (num ? ' class="num"' : "") + '><button type="button" class="sort-btn" data-column="' + key +
+        '" aria-label="Sort by ' + sortLabel.toLowerCase() + '" title="Sort by ' + sortLabel.toLowerCase() + '">' + label + "</button></th>").join("") +
+      '<th scope="col"><span class="sr">Action</span></th></tr></thead>' +
+      '<tbody id="rows"></tbody></table>' +
+    "</section></div>";
+}
+function syncFilterControls(source) {
+  document.querySelectorAll("#filters [name]").forEach((el) => {
+    if (el !== source && el.value !== filt[el.name]) el.value = filt[el.name];
+  });
+  document.querySelectorAll("#filters [data-show]").forEach((el) =>
+    el.setAttribute("aria-pressed", String(el.dataset.show === filt.show)));
+  const sort = SORTS[filt.sort];
+  document.querySelectorAll("[data-column]").forEach((el) => {
+    const heading = el.closest("th");
+    if (el.dataset.column === sort.column) heading.setAttribute("aria-sort", sort.direction);
+    else if (el.dataset.column === "window" && filt.sort === "closing") heading.setAttribute("aria-sort", "other");
+    else heading.removeAttribute("aria-sort");
+  });
+}
+function activeFiltersHtml() {
+  const chips = [];
+  for (const [key, field] of Object.entries(FILTERS)) {
+    const value = filt[key];
+    if (value === DEFAULT_FILTERS[key] || (key === "q" && !value.trim())) continue;
+    const valueLabel = field.options ? field.options.find(([v]) => v === value)[1] : value;
+    const label = field.label + " · " + valueLabel;
+    chips.push('<button type="button" class="filter-chip" data-remove-filter="' + key + '" aria-label="Remove ' + esc(label) +
+      '"><span>' + esc(label) + '</span><span aria-hidden="true">×</span></button>');
+  }
+  return chips.length ? chips.join("") + '<button type="button" class="clear-filters" data-clear-filters>Clear all</button>' : "";
+}
+function setFilters(nextFilters, source) {
+  const url = bountiesUrl(nextFilters);
+  if (url === location.hash) return false;
+  filt = nextFilters;
+  bountyListUrl = url;
+  if (source) history.replaceState(null, "", url);
+  else history.pushState(null, "", url);
+  syncFilterControls(source);
+  renderRows();
+  return true;
+}
+
+function windowCell(b) {
+  const s = stateOf(b);
+  if (s === "window") {
+    const left = b.windowEnd - Date.now();
+    return '<span class="count' + (left < H ? " urgent" : "") + '" data-countdown="' + b.windowEnd + '">' + fmtDur(left) + '</span> <span class="sub">left</span>';
+  }
+  if (s === "ready") return '<span class="sub">Closed · ' + b.windowH + " h</span>";
+  return b.windowH + " h";
+}
+function renderRows() {
+  const tb = document.getElementById("rows");
+  if (!tb) return;
+  const q = filt.q.trim().toLowerCase();
+  const list = BOUNTIES.filter((b) => {
+    const s = stateOf(b);
+    if (filt.show === "take" && !(s === "open" || s === "disputed")) return false;
+    if (filt.show === "check" && !(s === "window" || s === "ready")) return false;
+    if (filt.state && s !== filt.state) return false;
+    if (filt.min && b.reward < Number(filt.min)) return false;
+    if (filt.max && b.reward > Number(filt.max)) return false;
+    if (filt.maxBond && b.bond > Number(filt.maxBond)) return false;
+    if (filt.minPayout && PEOPLE[b.buyer].paidPct < Number(filt.minPayout)) return false;
+    if (filt.pending && yesNo(b.candidates.some((c) => !c.verdict)) !== filt.pending) return false;
+    if (q && ![b.task, b.title, "#" + b.id, b.domain, A(b.buyer), short(A(b.buyer)), ...b.rules.map((r) => r.text)]
+      .join(" ").toLowerCase().includes(q)) return false;
+    const tags = BOUNTY_TAGS.get(b);
+    return Object.keys(FACETS).every((key) => {
+      if (!filt[key]) return true;
+      if (key === "kind" && filt.kind === "offchain") return b.rules.every((r) => r.kind === "rerun");
+      return tags.some((tag) => tag.key === key && tag.value === filt[key]);
+    });
+  }).sort((a, b) => SORTS[filt.sort].compare(a, b) || newest(a, b));
+  const count = document.getElementById("count");
+  const message = list.length + " of " + numberLabel(BOUNTIES.length, "bounty", "bounties");
+  if (count.textContent !== message) count.textContent = message;
+  document.getElementById("active-filters").innerHTML = activeFiltersHtml();
+  if (!list.length) {
+    const hint = filt.min && filt.max && Number(filt.min) > Number(filt.max)
+      ? "Set the minimum reward at or below the maximum." : "Try removing a filter or broadening your search.";
+    tb.innerHTML = '<tr><td colspan="7" class="empty"><strong>No bounties match.</strong><p>' + hint +
+      '</p><button type="button" class="clear-filters" data-clear-filters>Clear all filters</button></td></tr>';
+    return;
+  }
+  tb.innerHTML = list.map((b) => {
+    const p = PEOPLE[b.buyer];
+    return '<tr data-bounty-row="' + b.id + '">' +
+      '<td class="first" data-label="Bounty"><span class="b-title">' + esc(b.title) + "</span>" +
+        '<div class="b-meta"><span class="b-id">#' + b.id + '</span><span class="fn">' + esc(b.task) + "</span>" + tagsHtml(b, filt, true) + "</div></td>" +
+      '<td data-label="Buyer"><div class="buyer-cell">' + who(b.buyer) +
+        '<span class="sub buyer-meta">' + p.opened + " bounties · " + p.paidPct + "% paid out</span></div></td>" +
+      '<td data-label="Reward" class="num">' + sol(b.reward) + "</td>" +
+      '<td data-label="Min bond" class="num">' + sol(b.bond) + "</td>" +
+      '<td data-label="Window"><span class="window-cell">' + windowCell(b) + "</span></td>" +
+      '<td data-label="State">' + pill(b) + "</td>" +
+      '<td class="cta"><a class="btn btn-pink btn-sm" href="#/bounty/' + b.id + '" aria-label="View bounty #' + b.id + '">View bounty</a></td>' +
+    "</tr>";
+  }).join("");
+}
+
+/* ---------- bounty detail ---------- */
+const STEPS = ["Bounty opened", "Candidate signed", "Verdict bonded", "Dispute window", "Paid"];
+function stepper(b) {
+  const s = stateOf(b);
+  const cur = STATE[s].step;
+  const notes = [fmtDate(b.openedAt), "", "", "", ""];
+  if (s === "disputed") notes[1] = "Candidate 1 voided";
+  if (s === "window") notes[3] = "Open now";
+  if (s === "ready") notes[3] = "Closed";
+  if (s === "paid") { notes[3] = "Closed " + fmtDate(b.windowEnd); notes[4] = fmtDate(b.paidAt); }
+  if (b.story === "speed") notes[2] = "2 verdicts";
+  return '<ol class="stepper" aria-label="Escrow progress">' + STEPS.map((label, i) => {
+    const cls = i < cur ? "done" : i === cur ? "cur" : "";
+    const status = i < cur ? "done" : i === cur ? "current step" : "not reached";
+    return '<li class="' + cls + '"' + (i === cur ? ' aria-current="step"' : "") + '><span class="n" aria-hidden="true">' + (i < cur ? "✓" : i + 1) + "</span>" +
+      label + '<span class="sr"> (' + status + ")</span>" + (notes[i] ? "<small>" + notes[i] + "</small>" : "") + "</li>";
+  }).join("") + "</ol>";
+}
+const LOCK_SVG = '<svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M4 7V5a4 4 0 1 1 8 0v2h1v8H3V7h1zm2 0h4V5a2 2 0 1 0-4 0v2z"/></svg>';
+
+function gatesHtml(results) {
+  return '<span class="gates">' + GATES.map((g, i) => {
+    const r = results ? results[i] : "wait";
+    const ic = { pass: "✓", fail: "✗", skip: "–", wait: "·" }[r];
+    const sr = { pass: "passed", fail: "failed", skip: "not run", wait: "pending" }[r];
+    return '<span class="gate ' + r + '"><span class="ic" aria-hidden="true">' + ic + "</span>" + g + '<span class="sr"> ' + sr + "</span></span>";
+  }).join("") + "</span>";
+}
+function candStatus(c) {
+  return { voided: '<span class="pill p-red">Voided</span>', paid: '<span class="pill p-green">Paid</span>', review: '<span class="pill p-violet">Awaiting verdict</span>', window: '<span class="pill p-amber">In dispute window</span>' }[c.status];
+}
+function candidatesHtml(b) {
+  if (!b.candidates.length) return '<div class="card-b sub">No candidate yet. Any author can submit one and sign it.</div>';
+  return b.candidates.map((c) => {
+    const prog = addr(b.id + ":cand" + c.n);
+    return '<article class="cand">' +
+      '<div class="cand-h"><h3>Candidate ' + c.n + "</h3>" + candStatus(c) + '<span class="sub">by</span>' + who(c.author) + "</div>" +
+      "<dl><dt>Candidate program</dt><dd class=\"addr\" title=\"" + prog + "\">" + short(prog, 6, 6) + "</dd>" +
+      "<dt>Source digest</dt><dd class=\"addr\">" + short(hex(b.id + ":src" + c.n), 8, 4) + "</dd>" +
+      (c.runner ? "<dt>Verdict</dt><dd>" + who(c.runner) + " · bond " + sol(b.bond) + "</dd>" : "") + "</dl>" +
+      '<div class="gate-row"><span class="lbl">' + (c.runner ? "Runner's verdict" : "Gates") + "</span>" + gatesHtml(c.verdict) + "</div>" +
+      (c.rerun ? '<div class="gate-row"><span class="lbl">Challenger\'s re-run</span>' + gatesHtml(c.rerun) + "</div>" : "") +
+      '<p class="cand-note ' + (c.status === "voided" ? "bad" : c.status === "paid" ? "good" : "") + '">' + c.note + "</p>" +
+    "</article>";
+  }).join("");
+}
+
+function evText(b, e) {
+  switch (e.kind) {
+    case "open": return "opened the bounty and locked " + sol(b.reward);
+    case "submit": return "submitted and signed Candidate " + e.cand;
+    case "verdict": return "posted a verdict and locked a " + sol(b.bond) + " bond";
+    case "challenge": return e.upheld ? "proved a failure with one input" : "sent a counterexample; the rule held";
+    case "award": return "Bond awarded to challenger";
+    case "close": return "Dispute window closed with no upheld dispute";
+    case "finalize": return "finalized the bounty";
+  }
+  return "";
+}
+function evBody(b, e) {
+  switch (e.kind) {
+    case "open":
+      return '<div class="ev-b"><p>Locked ' + b.rules.length + " rules and 4 digests: " + b.digests.map((d) => d[0].toLowerCase() + " <code>" + d[1].slice(0, 8) + "</code>").join(", ") + ".</p><p>Minimum bond " + sol(b.bond) + ", dispute window " + b.windowH + " h.</p></div>";
+    case "submit":
+      return '<div class="ev-b"><p>Candidate program <code>' + short(addr(b.id + ":cand" + e.cand), 6, 6) + "</code>, signed by its author.</p></div>";
+    case "verdict":
+      return '<div class="ev-b"><p>Candidate ' + e.cand + ": 5 of 5 gates pass, computed against the locked digests.</p>" + gatesHtml(["pass", "pass", "pass", "pass", "pass"]) + "<p>Dispute window opened: " + b.windowH + " h.</p></div>";
+    case "challenge":
+      return '<div class="ev-b ' + (e.upheld ? "bad" : "good") + '"><p>Rule R' + (e.rule + 1) + ": " + esc(b.rules[e.rule].text) + "</p>" +
+        '<dl class="io"><dt>Input</dt><dd>' + esc(e.input) + "</dd><dt>Returned</dt><dd>" + esc(e.out) + "</dd><dt>Rule</dt><dd class=\"" + (e.upheld ? "bad" : "good") + "\">" + (e.upheld ? "broken" : "holds") + "</dd></dl>" +
+        (e.explain ? "<p>" + esc(e.explain) + "</p>" : "") +
+        "<p>" + (e.upheld ? "The program ran Candidate " + e.cand + " with this input and evaluated the rule in the same transaction." : "Transaction failed. No balance changed.") + "</p></div>";
+    case "award":
+      return '<div class="ev-b bad"><p>' + sol(b.bond) + " moved from runner " + addrEl(e.runner) + " to challenger " + addrEl(e.challenger) + ". Candidate " + e.cand + " voided. The " + sol(b.reward) + " reward stays locked.</p></div>";
+    case "close":
+      return "";
+    case "finalize":
+      return '<div class="ev-b good"><p>' + sol(b.reward) + " paid to author " + addrEl(e.author) + ". " + sol(b.bond) + " bond returned to runner " + addrEl(e.runner) + ".</p></div>";
+  }
+  return "";
+}
+function roleOf(b, e) {
+  if (e.who === "program") return "program";
+  return { open: "buyer", submit: "author", verdict: "runner", challenge: "challenger", finalize: "author" }[e.kind];
+}
+function timelineHtml(b) {
+  return '<ol class="tl">' + b.events.map((e) => {
+    const r = roleOf(b, e);
+    const actor = e.who === "program" ? "<b>Escrow program</b>" : addrEl(e.who);
+    return "<li>" + avatar(e.who) +
+      '<div class="ev-h"><span>' + actor + ' <span class="role-chip">' + ROLE_NAME[r] + '</span></span><span class="act">' + evText(b, e) + "</span>" +
+      '<time datetime="' + new Date(e.t).toISOString() + '" title="' + ago(e.t) + '">' + fmtTime(e.t) + "</time></div>" +
+      evBody(b, e) +
+      (e.sig ? '<div class="ev-f">' + (e.ix ? "<code>" + e.ix + "</code>" : "") + '<span>tx <code title="' + e.sig + '">' + short(e.sig, 5, 4) + "</code></span><span>slot " + slotAt(e.t) + "</span>" + (e.failed ? '<span class="failed">failed</span>' : "") + "</div>" : '<div class="ev-f"><span>No transaction: the window closes on its own.</span></div>') +
+    "</li>";
+  }).join("") + "</ol>";
+}
+
+function escrowPanel(b) {
+  const s = stateOf(b);
+  let rows = '<div class="esc-row"><div class="top"><span>Escrow account</span><span class="addr" title="' + b.pda + '">' + short(b.pda) + "</span></div></div>";
+  if (s === "paid") {
+    const c1 = b.candidates.find((c) => c.status === "voided");
+    rows += '<div class="esc-row zero"><div class="top"><span>Locked now</span>' + sol(0) + "</div><p>Settled by finalize_and_pay on " + fmtTime(b.paidAt) + ".</p></div>" +
+      '<div class="esc-row"><div class="top"><span>Where it went</span></div>' +
+      '<div class="payout"><span>Reward to author ' + addrEl(b.author) + "</span>" + sol(b.reward) + "</div>" +
+      '<div class="payout"><span>Bond back to runner ' + addrEl(b.runner) + "</span>" + sol(b.bond) + "</div>" +
+      (c1 ? '<div class="payout"><span>Bond of ' + addrEl(c1.runner) + " to challenger " + addrEl(b.events.find((e) => e.kind === "award").challenger) + "</span>" + sol(b.bond) + "</div>" : "") +
+      "</div>";
+  } else {
+    rows += '<div class="esc-row"><div class="top"><span>Reward locked</span>' + sol(b.reward, "lg") + "</div><p>Goes to the author when the window closes with no upheld dispute.</p></div>";
+    if (s === "window" || s === "ready") {
+      rows += '<div class="esc-row"><div class="top"><span>Bond locked</span>' + sol(b.bond, "lg") + "</div><p>Back to runner " + addrEl(b.runner) + " when the window closes. To the challenger if one input breaks a rule.</p></div>";
+    } else {
+      rows += '<div class="esc-row zero"><div class="top"><span>Bond locked</span>' + sol(0, "lg") + "</div><p>" +
+        (s === "disputed" ? "The last bond (" + fmtSol(b.bond) + " SOL) went to the challenger. A new verdict needs a new bond of at least " + fmtSol(b.bond) + " SOL." : "None yet. A runner must lock at least " + fmtSol(b.bond) + " SOL to post a verdict.") + "</p></div>";
+    }
+  }
+  return '<section class="card panel" aria-labelledby="esc-h"><div class="card-h"><h2 id="esc-h">Escrow</h2>' + pill(b) + "</div>" + rows + "</section>";
+}
+function windowPanel(b) {
+  const s = stateOf(b);
+  let body;
+  if (s === "window") {
+    const total = b.windowH * H, left = b.windowEnd - Date.now();
+    body = '<div class="countdown" data-countdown="' + b.windowEnd + '">' + fmtDur(left) + "</div>" +
+      '<div class="bar" role="presentation"><i data-progress="' + b.windowEnd + '" data-total="' + total + '" style="width:' + Math.min(100, (1 - left / total) * 100).toFixed(2) + '%"></i></div>' +
+      '<p class="sub">Closes ' + fmtTime(b.windowEnd) + " · " + b.windowH + " h window</p>";
+  } else if (s === "ready") {
+    body = '<div class="countdown done">Closed</div><p class="sub">Closed ' + fmtTime(b.windowEnd) + ". Anyone can now call finalize_and_pay.</p>";
+  } else if (s === "paid") {
+    body = '<div class="countdown done">Closed</div><p class="sub">Closed ' + fmtTime(b.windowEnd) + " with no upheld dispute.</p>";
+  } else if (s === "disputed") {
+    body = '<div class="countdown done">Ended early</div><p class="sub">A dispute was upheld ' + fmtTime(b.voidedAt) + ". A new " + b.windowH + " h window opens with the next bonded verdict.</p>";
+  } else {
+    body = '<div class="countdown done">Not started</div><p class="sub">Opens when a runner posts a bonded verdict. Length: ' + b.windowH + " h.</p>";
+  }
+  return '<section class="card panel" aria-labelledby="win-h"><div class="card-h"><h2 id="win-h">Dispute window</h2></div><div class="card-b">' + body + "</div></section>";
+}
+
+const ROLE_ACTION = {
+  buyer: { label: "Open bounty", ix: "open_bounty" },
+  author: { label: "Submit candidate", ix: "submit_candidate" },
+  runner: { label: "Post verdict with bond", ix: "post_verdict" },
+  challenger: { label: "Send counterexample", ix: "challenge_counterexample" },
+};
+function availability(ix, b) {
+  if (!b) return { ok: true, why: "" };
+  const s = stateOf(b);
+  switch (ix) {
+    case "open_bounty": return { ok: true, why: "Opens a new bounty with these rules and terms. This one stays as it is." };
+    case "submit_candidate":
+      if (s === "open") return { ok: true, why: "The bounty has no candidate under review." };
+      if (s === "disputed") return { ok: true, why: "Candidate 1 was voided. The reward is still locked for a new candidate." };
+      if (s === "paid") return { ok: false, why: "This bounty is paid. The program would reject a new candidate." };
+      return { ok: false, why: "A candidate is already under review. The program would reject another one now." };
+    case "post_verdict":
+      if (s === "signed") return { ok: true, why: "Candidate 1 is signed and has no verdict yet." };
+      if (s === "open" || s === "disputed") return { ok: false, why: "There is no signed candidate to judge yet." };
+      if (s === "paid") return { ok: false, why: "This bounty is paid." };
+      return { ok: false, why: "A bonded verdict is already in its window." };
+    case "challenge_counterexample":
+      if (!b.rules.some((r) => r.kind === "single")) return { ok: false, why: "All rules on this bounty require a full off-chain re-run." };
+      if (s === "window") return { ok: true, why: "The window is open. If your input breaks a rule, the bond goes to you." };
+      if (s === "ready" || s === "paid") return { ok: false, why: "The window has closed. The program would reject a dispute now." };
+      return { ok: false, why: "There is no bonded verdict to dispute yet." };
+    case "finalize_and_pay":
+      if (s === "ready") return { ok: true, why: "The window closed with no upheld dispute. Anyone can call this." };
+      if (s === "window") return { ok: false, why: "The window is still open. The program would reject payment until it closes." };
+      if (s === "paid") return { ok: false, why: "Already paid." };
+      return { ok: false, why: "No verdict has survived a window yet." };
+  }
+  return { ok: false, why: "" };
+}
+function actionPanel(b) {
+  const a = ROLE_ACTION[role];
+  const av = availability(a.ix, b);
+  const fin = availability("finalize_and_pay", b);
+  return '<section class="card panel act-panel" aria-labelledby="act-h"><div class="card-h"><h2 id="act-h">Your action</h2></div><div class="card-b">' +
+    '<p class="who-as">Viewing as <b>' + ROLE_NAME[role] + "</b>. Change it in the top bar.</p>" +
+    '<button type="button" class="btn btn-pink btn-block" data-action="' + a.ix + '" data-bounty="' + b.id + '">' + a.label + "</button>" +
+    '<p class="why' + (av.ok ? "" : " no") + '">' + av.why + "</p>" +
+    "<hr>" +
+    '<button type="button" class="btn btn-line btn-block" data-action="finalize_and_pay" data-bounty="' + b.id + '">Finalize and pay</button>' +
+    '<p class="why' + (fin.ok ? "" : " no") + '">' + fin.why + "</p>" +
+  "</div></section>";
+}
+
+function viewBounty(id) {
+  const b = BY_ID[id];
+  if (!b) return '<div class="page wrap"><div class="page-head"><div><h1 tabindex="-1">Bounty not found</h1><p>There is no bounty #' + esc(id) + '. <a href="#/bounties">Back to bounties</a>.</p></div></div></div>';
+  const p = PEOPLE[b.buyer];
+  const broken = {};
+  b.candidates.forEach((c) => { if (c.status === "voided") broken[c.brokenRule] = c.n; });
+  return '<div class="page wrap">' +
+    '<nav class="crumbs" aria-label="Breadcrumb"><a href="' + esc(bountyListUrl) + '">Bounties</a> / <span>#' + b.id + "</span></nav>" +
+    '<section class="card">' +
+      '<div class="report-head"><div>' +
+        '<div class="rh-top">' + pill(b) + "</div>" +
+        '<h1 tabindex="-1">' + esc(b.title) + "</h1>" +
+        '<div class="b-meta"><span class="rh-id">#' + b.id + '</span><span class="fn">' + esc(b.task) + "</span>" + tagsHtml(b) + "</div>" +
+        '<div class="meta"><span>Buyer ' + addrEl(b.buyer) + ' <span class="sub">(' + p.opened + " bounties · " + p.paidPct + "% paid out)</span></span>" +
+          "<span>Opened <b>" + fmtTime(b.openedAt) + "</b></span>" +
+          "<span>Min bond <b>" + fmtSol(b.bond) + " SOL</b></span>" +
+          "<span>Window <b>" + b.windowH + " h</b></span></div>" +
+      '</div><div class="reward-box"><div class="lbl">Reward</div>' + sol(b.reward, "xl") + "</div></div>" +
+      stepper(b) +
+    "</section>" +
+    '<div class="detail"><div class="maincol">' +
+      '<section class="card" aria-labelledby="rules-h"><div class="card-h rules-heading"><h2 id="rules-h">Rules locked at open</h2>' +
+        b.signatures.map((s) => '<span class="fn">' + esc(signatureText(s)) + "</span>").join("") + "</div>" +
+        '<ol class="rules">' + b.rules.map((r, i) => '<li class="' + (broken[i] ? "broken" : "") + '"><span class="rid">R' + (i + 1) + "</span><span>" + esc(r.text) + "</span>" +
+          (broken[i] ? '<span class="pill p-red">Broken by Candidate ' + broken[i] + "</span>" :
+            '<span class="tag">' + (r.kind === "single" ? "Single-input check" : "Full re-run") + "</span>") + "</li>").join("") + "</ol>" +
+        '<p class="lock-note">' + LOCK_SVG + "<span>Fixed by open_bounty. Nobody can change them after the money is locked, not even the buyer.</span></p>" +
+      "</section>" +
+      '<section class="card" aria-labelledby="dig-h"><div class="card-h"><h2 id="dig-h">Digests locked at open</h2><span class="sub">sha-256</span></div>' +
+        '<dl class="kv">' + b.digests.map((d) => "<dt>" + d[0] + '</dt><dd title="' + d[1] + '">' + d[1].slice(0, 12) + "…" + d[1].slice(-6) + "</dd>").join("") + "</dl>" +
+        '<p class="offchain">A verdict computed with other tests or another gates image is rejected: its digests must match these.</p>' +
+      "</section>" +
+      '<section class="card" aria-labelledby="cand-h"><div class="card-h"><h2 id="cand-h">Candidates</h2><span class="sub">' + b.candidates.length + "</span></div>" +
+        candidatesHtml(b) +
+        '<p class="offchain">The five gates run off-chain, by the runner and by anyone who re-runs them. On-chain, a dispute only runs the candidate on one input and checks one rule.</p>' +
+      "</section>" +
+      '<section class="card" aria-labelledby="act-tl"><div class="card-h"><h2 id="act-tl">Activity</h2><span class="sub">' + b.events.length + " events</span></div>" + timelineHtml(b) + "</section>" +
+    "</div>" +
+    '<aside class="side" aria-label="Escrow and actions" id="side">' + escrowPanel(b) + windowPanel(b) + actionPanel(b) + "</aside>" +
+    "</div></div>";
+}
+
+/* ---------- disputes page ---------- */
+function viewDisputes(tab) {
+  const t = tab === "upheld" || tab === "rejected" ? tab : "all";
+  const list = DISPUTES.filter((d) => t === "all" || (t === "upheld" ? d.e.upheld : !d.e.upheld));
+  const n = (f) => DISPUTES.filter(f).length;
+  const movedTotal = DISPUTES.filter((d) => d.e.upheld).reduce((s, d) => s + d.b.bond, 0);
+  const tabLink = (k, label, count) => '<a href="#/disputes' + (k === "all" ? "" : "/" + k) + '"' + (t === k ? ' aria-current="page"' : "") + ">" + label + '<span class="n">' + count + "</span></a>";
+  return '<div class="page wrap">' +
+    '<div class="page-head"><div><h1 tabindex="-1">Disputes</h1><p>Counterexamples sent during a dispute window. Each one is a single transaction: the program runs the candidate on the input and evaluates one locked rule.</p></div></div>' +
+    '<nav class="feed-tabs" aria-label="Filter disputes">' + tabLink("all", "All", DISPUTES.length) + tabLink("upheld", "Upheld", n((d) => d.e.upheld)) + tabLink("rejected", "Rejected", n((d) => !d.e.upheld)) + "</nav>" +
+    '<div class="hx-layout"><section class="card" aria-label="Dispute feed">' +
+      (list.length ? list.map(hxItem).join("") : '<p class="empty">Nothing here yet.</p>') +
+    "</section>" +
+    '<aside class="card"><div class="card-h"><h2>How a dispute works</h2></div><div class="card-b aside-note">' +
+      "<p>A challenger re-runs the gates off-chain and finds an input that breaks a rule. They send that input in <code>challenge_counterexample</code>.</p>" +
+      "<p>If the rule breaks, the runner's bond goes to the challenger and the candidate is voided. If it holds, the transaction fails and no balance changes.</p>" +
+      "<p>Only rules of the form “never X” over a function's inputs and output can be checked this way.</p>" +
+      '<dl class="kv" style="margin:14px -18px -16px;border-top:1px solid var(--line)"><dt>Upheld</dt><dd>' + n((d) => d.e.upheld) + "</dd><dt>Bonds moved</dt><dd>" + fmtSol(movedTotal) + " SOL</dd></dl>" +
+    "</div></aside></div></div>";
+}
+function hxItem(d) {
+  const b = d.b, e = d.e;
+  return '<article class="hx">' + avatar(e.who) +
+    '<p class="hx-line">' + addrEl(e.who) + (e.upheld ? " proved a failure in " : " tried to break ") + "Candidate " + e.cand + " of " +
+      '<a href="#/bounty/' + b.id + '">#' + b.id + " " + esc(b.task) + "</a></p>" +
+    '<div class="hx-amt">' + (e.upheld ? sol(b.bond, "lg") + '<span class="sub">bond to challenger</span>' : sol(0, "lg") + '<span class="sub">nothing moved</span>') + "</div>" +
+    '<div class="hx-body">' + (e.upheld ? '<span class="pill p-red">Upheld</span>' : '<span class="pill p-grey">Rejected</span>') +
+      '<span class="tag">R' + (e.rule + 1) + "</span><span>" + esc(b.rules[e.rule].text) + "</span></div>" +
+    '<p class="hx-input"><span>input</span> ' + esc(e.input) + " <span>→ returned</span> " + esc(e.out) + "</p>" +
+    '<p class="hx-foot"><span class="b-id">' + d.id + "</span><span>Runner " + addrEl(e.runner) + (e.upheld ? " lost " + fmtSol(b.bond) + " SOL" : " kept the bond") + "</span>" +
+      '<span>tx <code title="' + e.sig + '">' + short(e.sig, 5, 4) + "</code>" + (e.failed ? " (failed)" : "") + "</span>" +
+      '<time datetime="' + new Date(e.t).toISOString() + '" title="' + fmtTime(e.t) + '">' + ago(e.t) + "</time></p>" +
+  "</article>";
+}
+
+/* ---------- leaderboard ---------- */
+function viewLeaderboard(tab) {
+  const t = tab === "runners" ? "runners" : "challengers";
+  const tabLink = (k, label) => '<a href="#/leaderboard/' + k + '"' + (t === k ? ' aria-current="page"' : "") + ">" + label + "</a>";
+  let table;
+  if (t === "challengers") {
+    const rows = CHALLENGERS.slice().sort((a, b) => b.won - a.won);
+    table = '<table class="tbl stack"><thead><tr><th scope="col">Rank</th><th scope="col">Challenger</th><th scope="col" class="num">Bonds won</th><th scope="col" class="num">Upheld</th><th scope="col" class="num">Rejected</th><th scope="col">Signal</th></tr></thead><tbody>' +
+      rows.map((r, i) => {
+        const signal = r.upheld / (r.upheld + r.rejected);
+        return '<tr><td data-label="Rank"><span class="rank' + (i < 3 ? " top" : "") + '">' + (i + 1) + "</span></td>" +
+          '<td data-label="Challenger"><span class="who">' + avatar(r.k) + addrEl(r.k) + "</span></td>" +
+          '<td data-label="Bonds won" class="num">' + sol(r.won, "lg") + "</td>" +
+          '<td data-label="Upheld" class="num rep">' + r.upheld + "</td>" +
+          '<td data-label="Rejected" class="num">' + r.rejected + "</td>" +
+          '<td data-label="Signal"><span class="rep">' + Math.round(signal * 100) + '%</span><span class="meter" aria-hidden="true"><i style="width:' + (signal * 100).toFixed(0) + '%"></i></span></td></tr>';
+      }).join("") + "</tbody></table>";
+  } else {
+    const rows = RUNNERS.slice().sort((a, b) => b.survived - a.survived);
+    table = '<table class="tbl stack"><thead><tr><th scope="col">Rank</th><th scope="col">Runner</th><th scope="col" class="num">Survived window</th><th scope="col" class="num">Overturned</th><th scope="col" class="num">Bonds lost</th><th scope="col">Survival rate</th></tr></thead><tbody>' +
+      rows.map((r, i) => {
+        const rate = r.survived / (r.survived + r.overturned);
+        return '<tr><td data-label="Rank"><span class="rank' + (i < 3 ? " top" : "") + '">' + (i + 1) + "</span></td>" +
+          '<td data-label="Runner"><span class="who">' + avatar(r.k) + addrEl(r.k) + "</span></td>" +
+          '<td data-label="Survived window" class="num rep">' + r.survived + "</td>" +
+          '<td data-label="Overturned" class="num">' + r.overturned + "</td>" +
+          '<td data-label="Bonds lost" class="num">' + sol(r.lost) + "</td>" +
+          '<td data-label="Survival rate"><span class="rep">' + Math.round(rate * 100) + '%</span><span class="meter" aria-hidden="true"><i style="width:' + (rate * 100).toFixed(0) + '%"></i></span></td></tr>';
+      }).join("") + "</tbody></table>";
+  }
+  return '<div class="page wrap">' +
+    '<div class="page-head"><div><h1 tabindex="-1">Leaderboard</h1><p>' + (t === "challengers"
+      ? "Challengers ranked by SOL won from bonds. Signal is the share of their disputes that were upheld."
+      : "Runners ranked by verdicts that survived their dispute window. Surviving means nobody proved the verdict wrong in time, not that it was proved right.") + "</p></div>" +
+    '<span class="tag">All time</span></div>' +
+    '<nav class="feed-tabs" aria-label="Leaderboard">' + tabLink("challengers", "Challengers") + tabLink("runners", "Runners") + "</nav>" +
+    '<section class="card">' + table + "</section></div>";
+}
+
+/* ---------- dialog ---------- */
+const dlg = document.getElementById("dlg");
+let lastFocus = null;
+function accRow(name, value, flags) { return "<tr><td>" + name + "</td><td" + (value.length > 20 ? ' title="' + value + '"' : "") + ">" + (value.length > 20 ? short(value, 6, 6) : value) + "</td><td>" + flags + "</td></tr>"; }
+function moveRow(amount, from, to, cond) {
+  return "<li>" + (typeof amount === "number" ? sol(amount) : "<b>" + amount + "</b>") + '<span>' + from + '</span><span class="arrow" aria-hidden="true">→</span><span class="sr">to</span><span>' + to + "</span>" + (cond ? '<span class="cond">' + cond + "</span>" : "") + "</li>";
+}
+const me = () => "you (" + ROLE_NAME[role].toLowerCase() + ")";
+/* open_bounty: the buyer picks a task by area and the rules to lock */
+function taskOptions(sel) {
+  const areas = Array.from(new Set(BOUNTIES.map((x) => x.domain))).sort();
+  return areas.map((d) => '<optgroup label="' + d + '">' + BOUNTIES.filter((x) => x.domain === d).map((x) =>
+    '<option value="' + x.id + '"' + (x.id === sel ? " selected" : "") + ">" + esc(x.task) + "</option>").join("") + "</optgroup>").join("");
+}
+function rulePicks(t) {
+  return t.signatures.map((s) => '<span class="fn">' + esc(signatureText(s)) + "</span>").join("") + t.rules.map((r, i) =>
+    '<label class="pick"><input type="checkbox" name="rule" value="' + i + '" checked><span class="rid">R' + (i + 1) + "</span><span>" + esc(r.text) + "</span></label>").join("");
+}
+function pickNote(n, total) {
+  return n ? n + " of " + total + " rules would be locked. Only selected single-input rules can be disputed on-chain."
+    : "Pick at least one rule. A bounty with no rules has nothing to verify.";
+}
+function dialogContent(ix, b) {
+  const bounty = b ? b.pda : addr("new-bounty");
+  const vault = b ? b.vault : addr("new-vault");
+  const bondVault = b ? b.bondVault : addr("new-bond");
+  let intro = "", acc = [], moves = [], extra = "", pre = "";
+  switch (ix) {
+    case "open_bounty": {
+      const t = b || BY_ID["B-1055"];
+      pre = "<h3>Rules to lock</h3>" +
+        '<form id="newb" onsubmit="return false"><label class="field">Task, by area<select name="task">' + taskOptions(t.id) + "</select></label>" +
+        '<div id="newb-rules">' + rulePicks(t) + "</div></form>" +
+        '<p class="state-note ok" id="newb-note" aria-live="polite">' + pickNote(t.rules.length, t.rules.length) + "</p>";
+    }
+      intro = b ? "Opens a new bounty that starts from the rules and terms of #" + b.id + ". The program stores the four digests so nobody can change the rules later." : "Opens a bounty with rules you have reviewed. The program locks the reward and stores the four digests so nobody can change the rules later.";
+      acc = [["buyer", "your wallet", "signer, writable"], ["bounty", addr("new-bounty"), "new, writable"], ["escrow vault", addr("new-vault"), "new, writable"], ["system program", "11111111111111111111111111111111", "read-only"]];
+      moves = [moveRow(b ? b.reward : "Reward", me(), "escrow vault", "Locked until a verdict survives its window.")];
+      extra = "<h3>Stored</h3><p>Rule set, base code, hidden tests, gates image and Rust property digests" + (b ? "; minimum bond " + fmtSol(b.bond) + " SOL; window " + b.windowH + " h." : "; minimum bond; window length.") + "</p>";
+      break;
+    case "submit_candidate":
+      intro = "Registers your candidate program on this bounty. You sign it yourself, so nobody else can claim it.";
+      acc = [["author", "your wallet", "signer, writable"], ["bounty", bounty, "writable"], ["candidate record", addr((b ? b.id : "x") + ":newcand"), "new, writable"], ["candidate program", "your program", "read-only"]];
+      moves = ['<li><span>No SOL moves, apart from rent for the new candidate record.</span></li>'];
+      break;
+    case "post_verdict":
+      intro = "Posts your verdict on the signed candidate and locks your bond. The verdict must cite the digests locked at open. This opens the dispute window.";
+      acc = [["runner", "your wallet", "signer, writable"], ["bounty", bounty, "writable"], ["candidate record", addr((b ? b.id : "x") + ":cand1"), "read-only"], ["verdict record", addr((b ? b.id : "x") + ":verdict"), "new, writable"], ["bond vault", bondVault, "writable"]];
+      moves = [moveRow(b ? b.bond : "Bond", me(), "bond vault", "Back to you when the window closes. To a challenger if one input breaks a rule.")];
+      extra = "<h3>Off-chain first</h3><p>You run the five gates yourself before posting. The program does not run them.</p>";
+      break;
+    case "challenge_counterexample":
+      intro = "Sends one input. In this transaction the program runs the candidate with it and evaluates one locked rule.";
+      acc = [["challenger", "your wallet", "signer, writable"], ["bounty", bounty, "writable"], ["verdict record", addr((b ? b.id : "x") + ":verdict"), "writable"], ["candidate program", addr((b ? b.id : "x") + ":cand" + (b ? b.candidates.length : 1)), "invoked"], ["bond vault", bondVault, "writable"]];
+      moves = [moveRow(b ? b.bond : "Bond", "bond vault", me(), "Only if the rule breaks. The candidate is voided and the reward stays locked."),
+        '<li><span>If the rule holds, the transaction fails and no balance changes.</span></li>'];
+      extra = b && b.story === "speed" ? '<h3>Example input</h3><p><code>' + SL_INPUT + "</code></p>" : "";
+      break;
+    case "finalize_and_pay":
+      intro = "Anyone can call this once the window has closed with no upheld dispute. It pays the author and returns the runner's bond.";
+      acc = [["caller", "your wallet", "signer"], ["bounty", bounty, "writable"], ["escrow vault", vault, "writable"], ["author", b && b.author ? A(b.author) : "candidate author", "writable"], ["bond vault", bondVault, "writable"], ["runner", b && b.runner ? A(b.runner) : "verdict runner", "writable"]];
+      moves = [moveRow(b ? b.reward : "Reward", "escrow vault", "author"), moveRow(b ? b.bond : "Bond", "bond vault", "runner", "The bond comes back in full.")];
+      break;
+  }
+  const av = availability(ix, b);
+  const note = b ? '<p class="state-note ' + (av.ok ? "ok" : "no") + '"><b>Current state of #' + b.id + ":</b> " + av.why + "</p>" : "";
+  return "<p>" + intro + "</p>" + pre +
+    "<h3>Accounts</h3><table class=\"acc\"><tbody>" + acc.map((a) => accRow(a[0], a[1], a[2])).join("") + "</tbody></table>" +
+    "<h3>SOL that would move</h3><ul class=\"moves\">" + moves.join("") + "</ul>" + extra + note +
+    '<p class="sub" style="margin-top:12px">Account names are illustrative; the account layout is still being drafted. Addresses here are invented.</p>';
+}
+function openDialog(title, eyebrow, html, trigger) {
+  lastFocus = trigger || document.activeElement;
+  document.getElementById("dlg-title").innerHTML = title;
+  document.getElementById("dlg-eyebrow").textContent = eyebrow;
+  document.getElementById("dlg-body").innerHTML = html;
+  if (typeof dlg.showModal === "function") { if (!dlg.open) dlg.showModal(); } else dlg.setAttribute("open", "");
+  const x = dlg.querySelector(".dlg-x"); if (x) x.focus();
+}
+function closeDialog() {
+  if (typeof dlg.close === "function" && dlg.open) dlg.close(); else dlg.removeAttribute("open");
+}
+dlg.addEventListener("close", () => { if (lastFocus && document.contains(lastFocus)) lastFocus.focus(); });
+dlg.addEventListener("click", (e) => { if (e.target === dlg || e.target.closest("[data-close]")) closeDialog(); });
+
+/* ---------- router ---------- */
+let currentRoute = "";
+function route(force) {
+  const h = location.hash;
+  if (h && !h.startsWith("#/") && !force) return;
+  const [path, query] = (h.startsWith("#/") ? h.slice(2) : "bounties").split(/\?(.*)/s);
+  const parts = path.split("/");
+  const page = parts[0] || "bounties";
+  const main = document.getElementById("main");
+  const key = parts.join("/");
+  let html, title, nav;
+  if (page === "bounty") { html = viewBounty(parts[1]); const b = BY_ID[parts[1]]; title = b ? "#" + b.id + " " + b.title : "Bounty not found"; nav = "bounties"; }
+  else if (page === "disputes") { html = viewDisputes(parts[1]); title = "Disputes"; nav = "disputes"; }
+  else if (page === "leaderboard") { html = viewLeaderboard(parts[1]); title = "Leaderboard"; nav = "leaderboard"; }
+  else {
+    filt = readFilters(query);
+    bountyListUrl = bountiesUrl(filt);
+    if (currentRoute === key && document.getElementById("rows")) {
+      syncFilterControls();
+      renderRows();
+      return;
+    }
+    html = viewBounties(); title = "Bounties"; nav = "bounties";
+  }
+  main.innerHTML = html;
+  document.title = title + " · LawBounty";
+  document.querySelectorAll("[data-nav]").forEach((a) => { if (a.dataset.nav === nav) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); });
+  if (nav === "bounties" && page !== "bounty") {
+    syncFilterControls();
+    renderRows();
+  }
+  if (currentRoute && key !== currentRoute) {
+    window.scrollTo(0, 0);
+    const h1 = main.querySelector("h1"); if (h1) h1.focus({ preventScroll: true });
+  }
+  currentRoute = key;
+}
+window.addEventListener("hashchange", () => route(false));
+
+/* ---------- events ---------- */
+document.addEventListener("click", (e) => {
+  const more = e.target.closest("[data-tags-toggle]");
+  if (more) {
+    const id = more.dataset.tagsToggle;
+    const open = !OPEN_TAGS.has(id);
+    if (open) OPEN_TAGS.add(id); else OPEN_TAGS.delete(id);
+    document.getElementById("tags-" + id).hidden = !open;
+    more.setAttribute("aria-expanded", String(open));
+    more.textContent = open ? "Show less" : "+" + more.dataset.count + " more";
+    return;
+  }
+  const act = e.target.closest("[data-action]");
+  if (act) {
+    const b = act.dataset.bounty ? BY_ID[act.dataset.bounty] : null;
+    const ix = act.dataset.action;
+    openDialog("<code>" + ix + "</code>", b ? "Transaction preview · #" + b.id : "Transaction preview", dialogContent(ix, b), act);
+    return;
+  }
+  if (e.target.closest("[data-wallet]")) {
+    openDialog("Connect wallet", "Wallet", "<p>This demo does not connect to a wallet. No wallet library is loaded and the page makes no network calls.</p>" +
+      "<h3>In a real client</h3><p>Connecting would let your wallet sign <code>open_bounty</code>, <code>submit_candidate</code>, <code>post_verdict</code>, <code>challenge_counterexample</code> and <code>finalize_and_pay</code>. Each one would show you the accounts and SOL involved before you approve it.</p>" +
+      '<p class="state-note no">Nothing is deployed yet. Use the “Viewing as” switch to see each role\'s action.</p>', e.target.closest("[data-wallet]"));
+    return;
+  }
+  const seg = e.target.closest("[data-show]");
+  if (seg) {
+    setFilters({ ...filt, show: seg.dataset.show });
+    return;
+  }
+  const header = e.target.closest("[data-column]");
+  if (header) {
+    const column = SORT_COLUMNS.find((c) => c.key === header.dataset.column);
+    const current = SORTS[filt.sort];
+    const desc = current.column === column.key ? current.direction === "ascending" : column.descFirst;
+    setFilters({ ...filt, sort: columnSortKey(column, desc ? "descending" : "ascending") });
+    return;
+  }
+  const chip = e.target.closest("[data-remove-filter]");
+  const clear = e.target.closest("[data-clear-filters]");
+  if (chip || clear) {
+    const key = chip?.dataset.removeFilter;
+    if (setFilters(clear ? { ...DEFAULT_FILTERS } : { ...filt, [key]: DEFAULT_FILTERS[key] })) {
+      const next = document.querySelector("#active-filters button") || document.querySelector("#filters [name=q]");
+      next.focus({ preventScroll: true });
+    }
+    return;
+  }
+  if (e.target.id === "skip") {
+    e.preventDefault();
+    document.getElementById("main").focus();
+    return;
+  }
+  if (e.defaultPrevented || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+  const row = e.target.closest("[data-bounty-row]");
+  if (!row) return;
+  const tag = e.target.closest("[data-facet]");
+  if (tag) {
+    e.preventDefault();
+    const { facet, value } = tag.dataset;
+    const id = row.dataset.bountyRow;
+    if (setFilters({ ...filt, [facet]: value })) {
+      const updated = Array.from(document.querySelectorAll('[data-bounty-row="' + id + '"] [data-facet]'))
+        .find((el) => el.dataset.facet === facet && el.dataset.value === value);
+      (updated || document.querySelector('[data-remove-filter="' + facet + '"]'))?.focus({ preventScroll: true });
+    }
+  } else if (!e.target.closest("a, button") && !window.getSelection()?.toString()) {
+    location.hash = row.querySelector(".cta a").hash;
+  }
+});
+document.addEventListener("input", (e) => {
+  const input = e.target.closest("#filters [name]");
+  if (!input) return;
+  const { name, value } = input;
+  setFilters({ ...filt, [name]: filterValue(name, value) }, input.matches("input") ? input : null);
+});
+document.addEventListener("change", (e) => {
+  const nf = e.target.closest("#newb");
+  if (nf) {
+    if (e.target.name === "task") document.getElementById("newb-rules").innerHTML = rulePicks(BY_ID[e.target.value]);
+    const boxes = Array.from(nf.querySelectorAll('input[name="rule"]'));
+    const n = boxes.filter((x) => x.checked).length;
+    const note = document.getElementById("newb-note");
+    note.className = "state-note " + (n ? "ok" : "no");
+    note.textContent = pickNote(n, boxes.length);
+    return;
+  }
+  if (e.target.id === "role") {
+    role = e.target.value;
+    try { localStorage.setItem("harness-role", role); } catch (err) { /* storage may be blocked */ }
+    const side = document.getElementById("side");
+    const m = location.hash.match(/^#\/bounty\/([^/]+)/);
+    if (side && m && BY_ID[m[1]]) { const b = BY_ID[m[1]]; side.innerHTML = escrowPanel(b) + windowPanel(b) + actionPanel(b); }
+  }
+});
+
+/* ---------- live countdown ---------- */
+const readyNotified = {};
+setInterval(() => {
+  const now = Date.now();
+  document.querySelectorAll("[data-countdown]").forEach((el) => {
+    const left = Number(el.dataset.countdown) - now;
+    el.textContent = fmtDur(left);
+    if (left < H) el.classList.add("urgent");
+  });
+  document.querySelectorAll("[data-progress]").forEach((el) => {
+    const left = Number(el.dataset.progress) - now, total = Number(el.dataset.total);
+    el.style.width = Math.min(100, Math.max(0, (1 - left / total) * 100)).toFixed(2) + "%";
+  });
+  let changed = false;
+  BOUNTIES.forEach((b) => { if (b.state === "window" && b.windowEnd <= now && !readyNotified[b.id]) { readyNotified[b.id] = true; changed = true; } });
+  if (changed) {
+    const m = location.hash.match(/^#\/bounty\/([^/]+)/);
+    if (m && BY_ID[m[1]]) {
+      const b = BY_ID[m[1]];
+      if (!dlg.open) route(true);
+      else { const side = document.getElementById("side"); if (side) side.innerHTML = escrowPanel(b) + windowPanel(b) + actionPanel(b); }
+    } else if (document.getElementById("rows")) renderRows();
+  }
+}, 1000);
+
+document.getElementById("role").value = role;
+route(true);
+})();
+</script>
+</body>
+</html>
