@@ -54,12 +54,12 @@ separately deployed Bend escrow at
    author recorded in the submission. The funder can separately refund an expired
    bounty in the Open state.
 
-Serve the source files and the pinned `@solana/web3.js` 1.98.4 browser
-distribution together. The file `solana-web3-1.98.4.iife.js` is
+Serve the source files as static assets. The page loads the
+`@solana/web3.js` 1.98.4 browser distribution from a versioned CDN URL
+with Subresource Integrity. The asset matches
 `package/lib/index.iife.min.js` from the official npm archive, with SHA-256
 `09cdbea951b2ed0e11bcbe3aeb1ee9f035f9fb51ed212aca645475ae82688cc3`.
-Serve the SDK's LICENSE with that distribution. The webpage needs no build
-step or package installation.
+The webpage needs no build step or package installation.
 
 ## Open questions
 
