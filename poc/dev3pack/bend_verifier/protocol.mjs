@@ -4,9 +4,9 @@ import { join } from 'node:path';
 import { bundleFiles, digestFiles, sha256 } from './checker.mjs';
 
 export const files = bundleFiles(['DOMAIN.bend']);
-const policyFields = ['network', 'program', 'funder', 'bounty', 'lawsDigest', 'checkerDigest', 'verifier', 'deadlineSlot'];
+const policyFields = ['network', 'program', 'funder', 'bounty', 'lawsDigest', 'checkerDigest', 'deadlineSlot'];
 const submissionFields = ['author', 'candidateDigest', 'proofDigest', 'signature'];
-const receiptFields = ['submissionDigest', 'verdict', 'signature'];
+const receiptFields = ['submissionDigest', 'verdict', 'verifier', 'signature'];
 const hashPattern = /^[a-f0-9]{64}$/;
 const base58 = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
 const encode = (value) => Buffer.from(JSON.stringify(value), 'utf8');
@@ -54,16 +54,18 @@ function programBytes(address) {
 }
 
 function policyBytes(policy) {
-  fieldsMatch(policy, policyFields);
+  const { verifiers, threshold, ...fields } = policy ?? {};
+  fieldsMatch(fields, policyFields);
   if (!/^[a-z0-9-]{1,32}$/.test(policy.network)
       || !/^[1-9][0-9]{0,19}$/.test(policy.deadlineSlot) || BigInt(policy.deadlineSlot) > 0xffffffffffffffffn
-      || ![policy.bounty, policy.lawsDigest, policy.checkerDigest].every((value) => hashPattern.test(value))) {
+      || ![policy.bounty, policy.lawsDigest, policy.checkerDigest].every((value) => hashPattern.test(value))
+      || threshold !== 2 || !Array.isArray(verifiers) || verifiers.length !== 2 || verifiers[0] === verifiers[1]) {
     throw new Error('Invalid bounty policy');
   }
   programBytes(policy.program);
   publicKey(policy.funder);
-  publicKey(policy.verifier);
-  return encode(['dev3pack/bend-policy/v2', ...policyFields.map((key) => policy[key])]);
+  for (const verifier of verifiers) publicKey(verifier);
+  return encode(['dev3pack/bend-policy/2of2', ...policyFields.map((key) => policy[key]), verifiers, threshold]);
 }
 
 function submissionBytes(policy, submission) {
@@ -167,12 +169,14 @@ export function replay(policy, bundle, checker) {
 export function attest(policy, bundle, checker, loadKey) {
   const checked = replay(policy, bundle, checker);
   const key = loadKey();
-  if (key.asymmetricKeyType !== 'ed25519' || publicId(createPublicKey(key)) !== policy.verifier) {
-    throw new Error('Signer is not the authorized verifier');
+  const verifier = publicId(createPublicKey(key));
+  if (key.asymmetricKeyType !== 'ed25519' || !policy.verifiers.includes(verifier)) {
+    throw new Error('Signer is not an authorized verifier');
   }
   return {
     submissionDigest: checked.submissionDigest,
     verdict: 'accepted',
+    verifier,
     signature: sign(null, canonicalBase64(checked.receiptMessage), key).toString('base64'),
   };
 }
@@ -182,7 +186,8 @@ export function verifyReceipt(policy, checked, receipt) {
   const signature = canonicalBase64(receipt.signature);
   if (checked.policyDigest !== sha256(policyBytes(policy)) || receipt.verdict !== 'accepted'
       || receipt.submissionDigest !== checked.submissionDigest || signature.length !== 64
-      || !verify(null, canonicalBase64(checked.receiptMessage), publicKey(policy.verifier), signature)) {
+      || !policy.verifiers.includes(receipt.verifier)
+      || !verify(null, canonicalBase64(checked.receiptMessage), publicKey(receipt.verifier), signature)) {
     throw new Error('Receipt does not match the verified delivery and authorized verifier');
   }
 }
