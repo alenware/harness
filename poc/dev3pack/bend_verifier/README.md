@@ -1,10 +1,10 @@
-# Single-signer Bend verifier
+# Two-verifier Bend escrow
 
-The buyer publishes the bounty policy. The author signs the digests of their code and proof against that policy. BendTT checks the exact files. The authorized verifier signs a receipt after the checker accepts. A relayer can register the signed receipt without the verifier's private key. This is the isolated Solana proof-of-concept. The shared contract is under discussion after [PR #22](https://github.com/alenware/harness/pull/22) reverted [PR #16](https://github.com/alenware/harness/pull/16).
+The buyer publishes the bounty policy. The author signs the digests of their code and proof against that policy. Two authorized verifiers independently check the exact files with BendTT and sign the same receipt message. A relayer can register both signatures using only public data.
 
 ## Replay without keys
 
-Use Node.js and the checker and BendTT kernel selected by the buyer. Obtain `bounty-policy.json`, or its expected policy digest, directly from the buyer or the funding record. The policy fixes the network, program, bounty ID, laws, checker, and authorized Ed25519 public key. A delivery exported by `demo.mjs` contains `bundle/submission.json` and four exact source files. Keep the files in their original encoding.
+Use Node.js and the checker and BendTT kernel selected by the buyer. Obtain `bounty-policy.json`, or its expected digest, from the buyer or funding record. The policy fixes the network, program, bounty ID, laws, checker, two distinct Ed25519 keys in `verifiers`, and `threshold: 2`. A delivery exported by `demo.mjs` contains `bundle/submission.json` and four exact source files. Keep the files in their original encoding.
 
 The four files are `CANDIDATE.bend`, `PROOF.bend`, `LAWS.bend`, and exactly one specification module named `DOMAIN.bend` or `SPEC.bend`. Imports must use the selected module's actual filename. The buyer's laws digest binds that filename and its bytes along with `LAWS.bend`.
 
@@ -22,11 +22,11 @@ The Linux Bubblewrap path uses separate namespaces and an empty filesystem root 
 
 ## Solana receipt v2
 
-The buyer opens the bounty with the policy digest, laws and checker digests, verifier public key and a future `deadline_slot`. The policy also names the funder and commits its network and program. The author signs `submit` on Solana as well as the off-chain manifest. The submission PDA includes both candidate and proof digests, allowing the same author to submit a revised proof before the deadline.
+The buyer opens the bounty with the policy digest, laws and checker digests, two distinct verifier keys, threshold 2 and a future `deadline_slot`. The policy digest uses the domain `dev3pack/bend-policy/2of2` and binds the ordered two-key array and the numeric threshold. The author signs `submit` on Solana as well as the off-chain manifest. The submission PDA includes both candidate and proof digests, allowing a revised proof before the deadline.
 
 The signed message is the ASCII prefix `dev3pack/bend-receipt/v2` followed by a fixed-width Borsh struct. In order it contains the program ID, funder public key, bounty ID, policy digest, author public key, laws digest, checker digest, candidate digest, proof digest, and an unsigned 64-bit little-endian deadline slot. Keys and digests occupy 32 bytes each. The program reconstructs these bytes from its accounts.
 
-A relayer submits the Solana Ed25519 instruction with the verifier key, receipt signature and reconstructed message, followed immediately by `record_verification`. On acceptance the escrow locks the winner. Any relayer can then call `finalize_and_pay` to pay only the recorded author once. If the deadline arrives with no accepted receipt, only the funder can refund the amount once. A recorded winner can claim after the deadline.
+Each JSON receipt carries its verifier key and signature. Replay checks one receipt at a time. The relayer places a native Ed25519 instruction immediately before `record_verification` with a two-offset header, two public-key/signature pairs and one shared 320-byte message. The escrow accepts either signer order and requires both authorized keys. Any relayer can then call `finalize_and_pay` to pay the recorded author once. At expiry, the funder can refund an unverified bounty and a recorded winner can still claim. For archived single-verifier policies and receipts, use the PR #24 revision.
 
 ## Local acceptance
 
