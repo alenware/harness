@@ -44,7 +44,7 @@ account: a dispute that succeeds is written to the verdict, and one that fails l
 
 | Offset | Field | Type | Meaning |
 |---|---|---|---|
-| 8 | `bounty` | `Pubkey` | |
+| 8 | `bounty` | `Pubkey` | The bounty account passed to `submit_candidate`; never changes. The link every later instruction checks |
 | 40 | `author` | `Pubkey` | Signer of `submit_candidate`; the only account that can be paid |
 | 72 | `candidate_digest` | `[u8; 32]` | Workspace tree the gates judge (§6) |
 | 104 | `candidate_ref` | `[u8; 32]` | Where the executable candidate is. Depends on the variant (§7) |
@@ -56,8 +56,8 @@ account: a dispute that succeeds is written to the verdict, and one that fails l
 | Offset | Field | Type | Meaning |
 |---|---|---|---|
 | 8 | `submission` | `Pubkey` | One verdict per submission |
-| 40 | `bounty` | `Pubkey` | |
-| 72 | `runner` | `Pubkey` | Signer of `post_verdict`; any key |
+| 40 | `bounty` | `Pubkey` | `submission.bounty`, copied by `post_verdict` |
+| 72 | `runner` | `Pubkey` | Signer of `post_verdict`; any key. The only account the bond can return to |
 | 104 | `bond` | `u64` | Lamports held in this account; `>= bounty.min_bond` |
 | 112 | `report_hash` | `[u8; 32]` | SHA-256 of the runner's evidence file (§6) |
 | 144 | `gates_passed_mask` | `u8` | Claimed result; must include every bit of `required_gates_mask`. A "fails" claim cannot be posted: one input cannot disprove it |
@@ -73,14 +73,16 @@ account: a dispute that succeeds is written to the verdict, and one that fails l
 
 `now` is the current slot. A failed check aborts the transaction. Errors in *italics* are new; the rest exist in `lib.rs:462-492`. State machine: the only transitions
 are those in the Effect column (Bounty `Open → Paid | Refunded`; Submission `Submitted → Voided | Paid`; Verdict `Open → Void | Final`). A status never goes back.
+Accounts correspond when `submission.bounty == bounty` (*`WrongBounty`*) and, if a verdict is passed, `verdict.submission == submission`
+and `verdict.bounty == bounty` (*`WrongSubmission`*), compared by address. Each instruction that takes these accounts checks it, even where a seed already implies it.
 
 | Instruction | Signer | Requires | Effect |
 |---|---|---|---|
 | `open_bounty(amount, min_bond, window_slots, refund_after_slot, base_digest, instruction_digest, hidden_tests_digest, properties_digest, image_digest, rule_set_digest, required_gates_mask)` | funder | amounts and window > 0 (`InvalidAmount`); mask within the five gates (`InvalidMask`) | Creates the bounty `Open`, moves `amount` into it, stores `env_digest` |
 | `submit_candidate(candidate_digest, candidate_ref)` | author | bounty `Open` (`BountyClosed`); `candidate_ref` valid for the variant (*`UnknownCandidate`*) | Creates the submission `Submitted` |
-| `post_verdict(env_digest, gates_passed_mask, report_hash, bond)` | runner | bounty `Open`; `now < refund_after_slot` (*`BountyExpired`*); submission `Submitted` (*`SubmissionClosed`*); `env_digest == bounty.env_digest` (*`EnvMismatch`*); mask covers the required one (`PolicyNotMet`); `bond >= min_bond` (*`BondTooLow`*) | Creates the verdict `Open`, moves `bond` into it, `open_verdicts += 1` |
+| `post_verdict(env_digest, gates_passed_mask, report_hash, bond)` | runner | `submission.bounty == bounty` (*`WrongBounty`*); bounty `Open`; `now < refund_after_slot` (*`BountyExpired`*); submission `Submitted` (*`SubmissionClosed`*); `env_digest == bounty.env_digest` (*`EnvMismatch`*); mask covers the required one (`PolicyNotMet`); `bond >= min_bond` (*`BondTooLow`*) | Creates the verdict `Open` with `submission`, `bounty = submission.bounty` and `runner` = signer; moves `bond` into it, `open_verdicts += 1` |
 | `challenge_counterexample(counterexample: Vec<u8>)` | challenger | verdict `Open` (*`VerdictClosed`*); `now < window_end_slot` (*`WindowClosed`*); the checks of §5 | Verdict → `Void`, whole bond → challenger, submission → `Voided`, `open_verdicts -= 1`. The bounty is not touched |
-| `finalize_and_pay()` | anyone | verdict `Open`; `now >= window_end_slot` (*`WindowOpen`*); recipient is `submission.author` (`WrongAuthor`) | Verdict → `Final`, bond → runner, `open_verdicts -= 1`. If the bounty is `Open`: `amount` → author, bounty → `Paid`, `paid_candidate` set, submission → `Paid`. If it is already `Paid`, only the bond moves |
+| `finalize_and_pay()` | anyone | verdict, submission and bounty correspond (*`WrongSubmission`*, *`WrongBounty`*); verdict `Open`; `now >= window_end_slot` (*`WindowOpen`*); recipient is `submission.author` (`WrongAuthor`); runner account is `verdict.runner` (*`WrongRunner`*), whatever the caller passes | Verdict → `Final`, bond → `verdict.runner`, `open_verdicts -= 1`. If the bounty is `Open`: `amount` → author, bounty → `Paid`, `paid_candidate` set, submission → `Paid`. If it is already `Paid`, only the bond moves |
 | `refund_bounty()` | funder | bounty `Open`; `now >= refund_after_slot` (`BountyNotExpired`); `open_verdicts == 0` (*`VerdictPending`*); `WrongFunder` | `amount` → funder, bounty → `Refunded` |
 
 ### The six scenes
@@ -191,7 +193,7 @@ verdict, runner, author and challenger and no account data changes. The network 
 
 | # | Check | Error if not |
 |---|---|---|
-| 1 | Verdict `Open`, `now < window_end_slot`, and verdict, submission and bounty belong together | *`VerdictClosed`*, *`WindowClosed`* |
+| 1 | Verdict `Open`, `now < window_end_slot`, and verdict, submission and bounty correspond (§2) | *`VerdictClosed`*, *`WindowClosed`*, *`WrongSubmission`*, *`WrongBounty`* |
 | 2 | `version == 1`, total length `== 4 + input_len`, `input_len == INPUT_LEN` | *`BadCounterexample`* |
 | 3 | `bounty.rule_set_digest` is in the compiled table and `rule_index` is inside `RULES` | *`UnknownRule`* |
 | 4 | The candidate of `submission.candidate_ref` is the one that runs (§7) | `CandidateMismatch` |
