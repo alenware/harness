@@ -37,12 +37,26 @@ window.lawbountyDevnetReady = (async () => {
   };
   const bountyStateClass = (state) => "pill p-" + ({Open:"blue", Verified:"teal", Paid:"green", Refunded:"grey"})[state];
 
+  async function readBuyerStats(address, funder) {
+    // Bounty starts with an eight-byte discriminator and a 32-byte bounty ID.
+    const accounts = await api.rpc.getProgramAccounts(api.id, {
+      commitment:"finalized",
+      filters:[{dataSize:250},{memcmp:{offset:40,bytes:funder}}],
+    });
+    if (!accounts.some(({pubkey}) => pubkey.toBase58() === address)) return null;
+    const bounties = accounts.map(({account}) => api.readAccount("Bounty",account));
+    if (bounties.some((bounty) => bounty.funder !== funder)) return null;
+    const paid = bounties.filter((bounty) => bounty.state === "Paid").length;
+    return {funded:bounties.length, paid, paidPct:Math.round(100 * paid / bounties.length)};
+  }
+
   async function readMarketBounty(address) {
     const bounty = await get(address, "Bounty");
     const rewardText = showAmount(bounty.amount);
     const quorum = `${bounty.threshold} of ${bounty.verifiers.length}`;
     const verification = ["Verified", "Paid"].includes(bounty.state) ? quorum + " receipts" : quorum + " required";
-    return {state:bounty.state, stateClass:bountyStateClass(bounty.state), funder:bounty.funder, rewardText, reward:Number(rewardText), verification};
+    const buyerStats = await readBuyerStats(address,bounty.funder).catch(() => null);
+    return {state:bounty.state, stateClass:bountyStateClass(bounty.state), funder:bounty.funder, rewardText, reward:Number(rewardText), verification, buyerStats};
   }
 
   function decodeBendFile(value) {

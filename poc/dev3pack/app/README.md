@@ -42,6 +42,12 @@ separately deployed Bend escrow at
 `3FQMnB4LHxqPQPd53bpsUQo8gNgdZ9Ea8NjJ4CTA56cQ`. The checked-in
 `escrow.idl.json` defines its on-chain accounts and instructions.
 
+On **Bounties**, a live buyer's count comes from finalized bounty accounts
+funded by that wallet in this Devnet escrow. The paid-out percentage is the
+share of those accounts in the `Paid` state.
+The **Bend proof** column shows receipt verification for the live bounty and
+labels the sample rows **Preview**.
+
 ## Devnet approvals
 
 1. The buyer enters the two verifier public keys and signs **Sign and fund bounty**.

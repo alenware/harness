@@ -163,7 +163,7 @@ h1:focus{outline:none}
 .bounty-table{table-layout:fixed}
 .bounty-table .col-buyer{width:164px}
 .bounty-table .col-reward{width:94px}
-.bounty-table .col-verification{width:186px}
+.bounty-table .col-verification{width:144px}
 .bounty-table .col-state{width:123px}
 .bounty-table .col-action{width:102px}
 .bounty-table th,.bounty-table td{padding-inline:8px}
@@ -194,12 +194,8 @@ th[aria-sort="descending"] .sort-btn::after{border-top:4px solid var(--pink)}
 .buyer-cell .who{gap:6px;vertical-align:middle}
 .buyer-meta{display:block;font-size:11.5px;white-space:nowrap}
 .verification-cell{display:grid;gap:2px;font-size:12px;line-height:1.35}
-.verification-cell .sub,.bounty-table .verification-cell .sol{font-size:11.5px}
-.window-cell{white-space:nowrap}
-.window-cell .sub{font-size:11px}
+.verification-cell .sub{font-size:11.5px}
 .b-id{font-family:var(--mono);font-size:12px;color:var(--muted)}
-.count{font-family:var(--mono);font-size:12.5px;font-variant-numeric:tabular-nums}
-.count.urgent{color:var(--red);font-weight:600}
 .empty{padding:36px 18px;text-align:center;color:var(--muted)}
 .bounty-table td.empty{padding:28px 16px}
 .empty .clear-filters{margin-top:4px}
@@ -827,7 +823,7 @@ const BOUNTY_TAGS = new Map(BOUNTIES.map((b) => [b, deriveTags(b)]));
 const SHOW = [["all", "All"], ["take", "Needs a candidate"], ["check", "Window open"]];
 const SORT_COLUMNS = [
   { key: "title", label: "Bounty", sortLabel: "Bounty title", value: (b) => b.title },
-  { key: "buyer", label: "Buyer", sortLabel: "Buyer payout rate", value: (b) => b.live ? null : PEOPLE[b.buyer].paidPct, descFirst: true },
+  { key: "buyer", label: "Buyer", sortLabel: "Buyer payout rate", value: (b) => b.live ? b.buyerStats?.paidPct : PEOPLE[b.buyer].paidPct, descFirst: true },
   { key: "reward", label: "Reward", sortLabel: "Reward", value: (b) => b.reward, num: true, descFirst: true },
   { key: "bond", sortLabel: "Minimum bond", value: (b) => b.bond },
   { key: "window", sortLabel: "Dispute window length", value: (b) => b.windowH },
@@ -960,15 +956,20 @@ const LIVE_BEND_BOUNTY = {
 
 let liveMarketBounty = null;
 let liveBountyStatus = "Reading Devnet…";
+let liveMarketRequest = null;
 
 function liveMarketRow(b) {
   const link = "#/devnet/" + b.address;
+  const stats = b.buyerStats;
   return '<tr data-featured-bounty="' + b.address + '"><td class="first" data-label="Bounty"><span class="b-title">' + b.title + '</span>' +
     '<div class="b-meta"><span class="b-id">' + short(b.address,6,4) + '</span><span class="fn">speed-limiter</span><span class="tag">Devnet</span><span class="tag">Bend</span>' +
     '<a href="' + link + '?files=1">Files</a></div></td>' +
-    '<td data-label="Buyer">' + (b.funder ? '<span class="who" title="' + esc(b.funder) + '">' + walletAvatar(b.funder,"sm") + '<span class="addr">' + esc(short(b.funder)) + '</span></span>' : '—') + '</td>' +
+    '<td data-label="Buyer">' + (b.funder ? '<div class="buyer-cell"><span class="who" title="' + esc(b.funder) + '">' + walletAvatar(b.funder,"sm") + '<span class="addr">' + esc(short(b.funder)) + '</span></span>' +
+      '<span class="sub buyer-meta" data-featured-buyer-stats' + (stats ? ' title="' + stats.paid + ' of ' + stats.funded + ' funded bounties paid on Devnet"' : '') + '>' +
+      (stats ? numberLabel(stats.funded,"bounty","bounties") + " · " + stats.paidPct + "% paid out" : "Buyer stats unavailable") + '</span></div>' : '—') + '</td>' +
     '<td class="num" data-label="Reward"><span data-featured-amount>' + (b.rewardText ? renderSol(b.rewardText) : '—') + '</span></td>' +
-    '<td data-label="Verification"><div class="verification-cell"><strong>Bend proof</strong><span class="sub" data-featured-verification>' + esc(b.verification || liveBountyStatus) + '</span></div></td>' +
+    '<td data-label="Bend proof"><div class="verification-cell"><strong>' + (["Verified","Paid"].includes(b.state) ? "Verified" : "Bend proof") + '</strong>' +
+      '<span class="sub" data-featured-verification>' + esc(b.verification || liveBountyStatus) + '</span></div></td>' +
     '<td data-label="State"><span class="' + (b.state ? esc(b.stateClass) : "sub") + '" data-featured-state>' + esc(b.state || liveBountyStatus) + '</span></td>' +
     '<td class="cta"><a class="btn btn-pink btn-sm" href="' + link + '">View bounty</a></td></tr>';
 }
@@ -976,9 +977,10 @@ function liveMarketRow(b) {
 function matchesLiveBounty(b, q) {
   if (filt.source === "prototype" || filt.show !== "all" || (filt.state && b.state?.toLowerCase() !== filt.state)) return false;
   if ((filt.min || filt.max) && (b.reward == null || b.reward < Number(filt.min || 0) || (filt.max && b.reward > Number(filt.max)))) return false;
+  if (filt.minPayout && (b.buyerStats == null || b.buyerStats.paidPct < Number(filt.minPayout))) return false;
   if (q && ![b.title,b.address,b.funder,"speed-limiter bend devnet robotics"].join(" ").toLowerCase().includes(q)) return false;
   const values = {domain:"Robotics",language:"Bend",candidates:"1",tier:b.reward == null ? "" : FACETS.tier.values(b)[0]};
-  return Object.keys(FACETS).every((key) => !filt[key] || filt[key] === values[key]) && !filt.maxBond && !filt.minPayout && (!filt.pending || filt.pending === "no");
+  return Object.keys(FACETS).every((key) => !filt[key] || filt[key] === values[key]) && !filt.maxBond && (!filt.pending || filt.pending === "no");
 }
 
 function viewBounties() {
@@ -1006,7 +1008,7 @@ function viewBounties() {
       '<div class="results-bar"><p class="result-count" id="count" aria-live="polite"></p><div class="active-filters" id="active-filters"></div></div>' +
       '<table class="tbl stack bounty-table"><colgroup><col><col class="col-buyer"><col class="col-reward"><col class="col-verification"><col class="col-state"><col class="col-action"></colgroup>' +
       "<thead><tr>" + SORT_COLUMNS.filter(({label}) => label).map(({ key, label, sortLabel, num }) =>
-        (key === "state" ? '<th scope="col">Verification</th>' : "") + '<th scope="col"' + (num ? ' class="num"' : "") + '><button type="button" class="sort-btn" data-column="' + key +
+        (key === "state" ? '<th scope="col">Bend proof</th>' : "") + '<th scope="col"' + (num ? ' class="num"' : "") + '><button type="button" class="sort-btn" data-column="' + key +
         '" aria-label="Sort by ' + sortLabel.toLowerCase() + '" title="Sort by ' + sortLabel.toLowerCase() + '">' + label + "</button></th>").join("") +
       '<th scope="col"><span class="sr">Action</span></th></tr></thead>' +
       '<tbody id="rows"></tbody></table>' +
@@ -1050,15 +1052,6 @@ function setFilters(nextFilters, source) {
   return true;
 }
 
-function windowCell(b) {
-  const s = stateOf(b);
-  if (s === "window") {
-    const left = b.windowEnd - Date.now();
-    return '<span class="count' + (left < H ? " urgent" : "") + '" data-countdown="' + b.windowEnd + '">' + fmtDur(left) + '</span> <span class="sub">left</span>';
-  }
-  if (s === "ready") return '<span class="sub">Closed · ' + b.windowH + " h</span>";
-  return b.windowH + " h";
-}
 function renderRows() {
   const tb = document.getElementById("rows");
   if (!tb) return;
@@ -1105,8 +1098,7 @@ function renderRows() {
       '<td data-label="Buyer"><div class="buyer-cell">' + who(b.buyer) +
         '<span class="sub buyer-meta">' + p.opened + " bounties · " + p.paidPct + "% paid out</span></div></td>" +
       '<td data-label="Reward" class="num">' + sol(b.reward) + "</td>" +
-      '<td data-label="Verification"><div class="verification-cell"><span><span class="sub">Minimum bond</span> ' + sol(b.bond) + '</span>' +
-        '<span><span class="sub">Dispute window</span> <span class="window-cell">' + windowCell(b) + '</span></span></div></td>' +
+      '<td data-label="Bend proof"><div class="verification-cell"><span class="sub">Preview</span></div></td>' +
       '<td data-label="State">' + pill(b) + "</td>" +
       '<td class="cta"><a class="btn btn-pink btn-sm" href="#/bounty/' + b.id + '" aria-label="View bounty #' + b.id + '">View bounty</a></td>' +
     "</tr>";
@@ -1705,10 +1697,14 @@ function route(force) {
   if (nav === "bounties" && page !== "bounty") {
     syncFilterControls();
     renderRows();
-    if (!liveMarketBounty) window.lawbountyDevnetReady
-      .then(({readMarketBounty}) => readMarketBounty(LIVE_BEND_BOUNTY.address))
-      .then((bounty) => { liveMarketBounty = bounty; }, () => { liveBountyStatus = "Devnet status unavailable"; })
-      .then(() => renderRows());
+    if (!liveMarketRequest) {
+      liveMarketRequest = window.lawbountyDevnetReady
+        .then(({readMarketBounty}) => readMarketBounty(LIVE_BEND_BOUNTY.address))
+        .then((bounty) => { liveMarketBounty = bounty; }, () => {
+          liveMarketBounty = null;
+          liveBountyStatus = "Devnet status unavailable";
+        }).finally(() => { liveMarketRequest = null; renderRows(); });
+    }
   }
   if (currentRoute && key !== currentRoute) {
     window.scrollTo(0, 0);
@@ -1834,7 +1830,6 @@ setInterval(() => {
   document.querySelectorAll("[data-countdown]").forEach((el) => {
     const left = Number(el.dataset.countdown) - now;
     el.textContent = fmtDur(left);
-    if (left < H) el.classList.add("urgent");
   });
   document.querySelectorAll("[data-progress]").forEach((el) => {
     const left = Number(el.dataset.progress) - now, total = Number(el.dataset.total);
