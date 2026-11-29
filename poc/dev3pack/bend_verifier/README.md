@@ -52,3 +52,16 @@ cargo test --locked --test payout -- --nocapture
 **Trusted local fixtures only.** `demo.mjs` runs Bend and signs receipts without a sandbox, using ephemeral test keys. Use `verify.mjs attest` with Bubblewrap to sign receipts for submissions from external authors.
 
 Run `demo.mjs` with a new `--out` directory, the same toolchain options as replay, and `--litesvm-test` pointing to the `payout` executable. Use `--fixtures DIR --rejected-candidate FILE` to test the exact #23 submission and its alternate candidate. The LiteSVM process gets the signature and message while the verifier's private key stays in the JavaScript process. It uses the native Solana Ed25519 precompile to register the receipt with a distinct fee payer and checks payout, rejection of another author or proof, and replays. Separate tests cover expiry and the buyer's refund.
+
+## Desplegado en Solana devnet
+
+| Qué | Dirección |
+|---|---|
+| Programa del escrow | [`3FQMnB4LHxqPQPd53bpsUQo8gNgdZ9Ea8NjJ4CTA56cQ`](https://explorer.solana.com/address/3FQMnB4LHxqPQPd53bpsUQo8gNgdZ9Ea8NjJ4CTA56cQ?cluster=devnet) |
+| Bounty pagado | [`8ixvt7jwNDBUC6Er6Af45r7NHd3DzyozcPcaeySNfa9z`](https://explorer.solana.com/address/8ixvt7jwNDBUC6Er6Af45r7NHd3DzyozcPcaeySNfa9z?cluster=devnet) |
+
+Transacciones del bounty, en orden:
+
+1. `open`: [`2THECpJMfvP5noZX…`](https://explorer.solana.com/tx/2THECpJMfvP5noZXzndowHKRCNHgRYX1sRHXCBuvs8WppxhKuQffmEPrmnxCiX8VLgpooXiCjpjtsjH1ddcTbVUm?cluster=devnet)
+2. `submit`: [`pFVDjnXwyWT2RWEZ…`](https://explorer.solana.com/tx/pFVDjnXwyWT2RWEZRFcxVb2SxDqqHVbqS7AAkPgaE2ftUBEvZGbyYLf1DAZ2jukqq6GGo8qSUKGiaw8WFUxMseh?cluster=devnet)
+3. `record_verification` y `finalize_and_pay`: [`2K3H9vTKbGjdZocg…`](https://explorer.solana.com/tx/2K3H9vTKbGjdZocgbmtEizQnefLMUj2txVewZSQhVSRva4aLRa2HXsxaBvZdMRUwX6gdKdzNXioD8A2xSVhHJ4in?cluster=devnet)
