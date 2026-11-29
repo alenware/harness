@@ -1,0 +1,624 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Harness · maqueta del flujo con disputa</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+/* Colores y tipografías de plan/rediseno.html. El escenario mide 1600x900 y se escala
+   a la ventana, para que la grabación salga igual en cualquier pantalla. */
+:root {
+  --ink:#14171c; --ink-2:#4a515c; --ink-3:#7b838f;
+  --paper:#fbfaf7; --card:#fff; --line:#e4e1d9;
+  --night:#0e1116; --night-2:#171c24; --night-line:#2a313c;
+  --acc:#1f9d6b; --acc-soft:#e3f4ec; --acc-bright:#4be3a4;
+  --warn:#b7791f; --warn-soft:#fbf1dc;
+  --bad:#c0392b; --bad-soft:#fbe6e2;
+  --you:#2f5fd0; --you-soft:#e4ecfb;
+  --cdx:#7a4bc4; --cdx-soft:#efe7fa;
+  --sg:"Space Grotesk","Segoe UI",sans-serif; --in:"Inter","Segoe UI",system-ui,sans-serif;
+  --mo:"JetBrains Mono",Consolas,monospace;
+}
+* { box-sizing:border-box; }
+html,body { margin:0; height:100%; background:#d9d6cd; overflow:hidden; font-family:var(--in); color:var(--ink); }
+#viewport { position:absolute; inset:0 0 56px 0; display:flex; align-items:center; justify-content:center; }
+body.rec #viewport { inset:0; }
+#stage { width:1600px; height:900px; flex:none; background:var(--paper); position:relative; overflow:hidden;
+  transform-origin:center center; box-shadow:0 10px 40px rgba(0,0,0,.18); display:grid;
+  grid-template-columns:1fr 360px; grid-template-rows:64px 1fr; }
+.mono { font-family:var(--mo); }
+code { font-family:var(--mo); font-size:.88em; background:#efede6; padding:1px 6px; border-radius:4px; }
+
+/* barra superior */
+#top { grid-column:1 / 3; display:flex; align-items:center; gap:22px; padding:0 28px; background:var(--night); color:#eef1f5; }
+#top .brand { font-family:var(--sg); font-weight:700; font-size:22px; letter-spacing:-.02em; }
+#top .brand small { font-family:var(--mo); font-weight:400; font-size:11px; color:#7f8998; letter-spacing:.12em; margin-left:10px; text-transform:uppercase; }
+#steps { display:flex; gap:4px; margin-left:auto; }
+#steps button { appearance:none; border:1px solid var(--night-line); background:var(--night-2); color:#9aa4b2; font:600 11.5px var(--mo);
+  letter-spacing:.06em; padding:7px 11px; border-radius:6px; cursor:pointer; text-transform:uppercase; }
+#steps button.cur { background:var(--acc); border-color:var(--acc); color:#fff; }
+#steps button.past { color:#eef1f5; }
+.badge { font:600 11px var(--mo); letter-spacing:.12em; text-transform:uppercase; padding:6px 10px; border-radius:20px;
+  background:var(--warn-soft); color:#5d4210; }
+
+/* zona de pantallas */
+#main { position:relative; overflow:hidden; }
+.scene { position:absolute; inset:0; padding:40px 48px 120px; display:none; flex-direction:column; gap:22px; }
+.scene.cur { display:flex; animation:fadein .5s ease; }
+@keyframes fadein { from { opacity:0; transform:translateY(10px);} to { opacity:1; transform:none; } }
+.eyebrow { font:600 12.5px var(--mo); letter-spacing:.14em; text-transform:uppercase; color:var(--acc); }
+h1,h2,h3 { font-family:var(--sg); margin:0; line-height:1.1; }
+h2 { font-size:40px; letter-spacing:-.02em; }
+h3 { font-size:19px; font-weight:600; }
+.lede { font-size:19px; color:var(--ink-2); max-width:900px; margin:0; }
+.card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:20px 22px; }
+.card .k { font:600 11.5px var(--mo); letter-spacing:.12em; text-transform:uppercase; color:var(--ink-3); }
+.row { display:flex; gap:20px; }
+.grow { flex:1; min-width:0; }
+.who { display:inline-flex; align-items:center; gap:8px; font:600 12px var(--mo); letter-spacing:.1em; text-transform:uppercase;
+  padding:5px 11px; border-radius:20px; }
+.who.buy { background:var(--you-soft); color:var(--you); }
+.who.agent { background:var(--cdx-soft); color:var(--cdx); }
+.who.auth { background:var(--acc-soft); color:var(--acc); }
+.who.run { background:#ecebe6; color:var(--ink-2); }
+.who.chal { background:var(--bad-soft); color:var(--bad); }
+.who.prog { background:var(--night); color:var(--acc-bright); }
+
+/* aparición por paso del guion */
+[data-at] { opacity:0; transform:translateY(8px); transition:opacity .45s ease, transform .45s ease; }
+[data-at].on { opacity:1; transform:none; }
+.type { clip-path:inset(0 100% 0 0); }
+.on .type, .type.on { animation:type 1.7s steps(34) forwards; }
+@keyframes type { to { clip-path:inset(0 0 0 0); } }
+
+.pill { display:inline-block; font:600 11.5px var(--mo); letter-spacing:.06em; padding:4px 10px; border-radius:20px; white-space:nowrap; }
+.pill.ok { background:var(--acc-soft); color:var(--acc); }
+.pill.bad { background:var(--bad-soft); color:var(--bad); }
+.pill.off { background:#ecebe6; color:var(--ink-3); }
+.btn { display:inline-flex; align-items:center; gap:10px; font:600 16px var(--sg); padding:12px 22px; border-radius:10px;
+  background:var(--ink); color:#fff; border:0; transition:all .3s; }
+.btn.pressed { background:var(--acc); transform:scale(.97); box-shadow:0 0 0 6px var(--acc-soft); }
+.note { background:var(--warn-soft); color:#5d4210; border-radius:10px; padding:14px 18px; font-size:15.5px; }
+.note.good { background:var(--acc-soft); color:#14543a; }
+.note.bad { background:var(--bad-soft); color:#7a1f15; }
+.note b { color:inherit; }
+
+/* portada */
+#s-intro { background:var(--night); color:#eef1f5; padding:64px 72px 120px; }
+#s-intro h1 { font-size:110px; letter-spacing:-.04em; }
+#s-intro .sub { font:500 30px var(--sg); color:#aab3c0; margin-top:6px; }
+.chain { display:flex; align-items:center; gap:18px; margin-top:26px; }
+.chain .n { background:var(--night-2); border:1px solid var(--night-line); border-radius:12px; padding:16px 22px; font:600 20px var(--sg); }
+.chain .n small { display:block; font:400 13px var(--in); color:#9aa4b2; margin-top:4px; }
+.chain .ar { color:var(--acc-bright); font-size:26px; }
+.ask { font:600 34px var(--sg); margin-top:14px; }
+.ask span { color:#9aa4b2; font-weight:500; font-size:22px; display:block; margin-top:8px; }
+.three { display:grid; grid-template-columns:repeat(3,1fr); gap:16px; margin-top:6px; }
+.three div { border:1px solid var(--night-line); background:var(--night-2); border-radius:12px; padding:16px 18px; }
+.three .k { font:600 11.5px var(--mo); color:var(--acc-bright); letter-spacing:.12em; }
+.three .t { font:600 20px var(--sg); margin-top:6px; }
+
+/* reglas */
+.facts { display:flex; flex-direction:column; gap:12px; margin-top:14px; }
+.fact { display:flex; align-items:center; gap:14px; border:1.5px dashed var(--line); border-radius:10px; padding:13px 16px; font-size:19px; min-height:56px; }
+.fact.on { border-style:solid; border-color:var(--you); background:var(--you-soft); }
+.fact .n { font:600 13px var(--mo); color:var(--you); width:22px; }
+.fact .tag { margin-left:auto; font:600 11px var(--mo); color:var(--ink-3); letter-spacing:.08em; }
+.kv { display:grid; grid-template-columns:max-content 1fr; gap:10px 22px; font-size:16px; align-items:baseline; }
+.kv dt { color:var(--ink-3); } .kv dd { margin:0; font-weight:600; }
+.money { font:700 34px var(--sg); color:var(--you); }
+
+/* entorno */
+.agentlog { background:var(--night); color:#cfd6df; border-radius:12px; padding:18px 20px; font:13.5px/1.75 var(--mo); }
+.agentlog .g { color:var(--acc-bright); }
+.gen { display:grid; grid-template-columns:repeat(3,1fr); gap:16px; }
+.gen .card { min-height:210px; }
+.gen p { font-size:14.5px; color:var(--ink-2); margin:10px 0 0; }
+.hidden-line { height:11px; border-radius:4px; background:repeating-linear-gradient(90deg,#d9d6cd 0 14px,#e9e6de 14px 28px); margin-top:9px; }
+.prop { font:12.5px/1.5 var(--mo); background:#f4f2ec; border-radius:6px; padding:7px 9px; margin-top:8px; }
+.checks { display:flex; flex-direction:column; gap:8px; font-size:16px; }
+.checks div::before { content:"✓"; color:var(--acc); font-weight:700; margin-right:10px; }
+
+/* bounty */
+.tx { background:var(--night); color:#eef1f5; border-radius:12px; padding:22px 24px; }
+.tx .k { color:var(--acc-bright); }
+.tx .kv dt { color:#7f8998; } .tx .kv dd { color:#eef1f5; font-family:var(--mo); font-weight:400; font-size:15px; }
+.digests { display:flex; flex-direction:column; gap:10px; }
+.dg { display:grid; grid-template-columns:230px 1fr 28px; gap:12px; align-items:center; background:var(--card); border:1px solid var(--line);
+  border-radius:10px; padding:12px 16px; font-size:16px; }
+.dg .h { font:13px var(--mo); color:var(--ink-2); }
+.dg .lk { font-size:18px; }
+
+/* veredicto */
+.gates { display:flex; gap:8px; margin-top:12px; }
+.gate { flex:1; min-width:0; border-radius:9px; padding:10px 12px; font:600 15px var(--sg); background:#ecebe6; color:var(--ink-3); transition:all .4s; }
+.gate small { display:block; font:400 12px var(--in); margin-top:3px; }
+.gate.pass { background:var(--acc-soft); color:var(--acc); }
+.gate.fail { background:var(--bad-soft); color:var(--bad); }
+.winbar { height:14px; border-radius:7px; background:#ecebe6; overflow:hidden; margin-top:10px; }
+.winbar i { display:block; height:100%; width:6%; background:var(--warn); transition:width 3s linear; }
+.winbar.full i { width:100%; background:var(--acc); }
+
+/* disputa */
+.dispute { display:grid; grid-template-columns:330px 1fr 300px; gap:26px; align-items:start; }
+.prog { background:var(--night); color:#eef1f5; border-radius:12px; padding:20px 22px; min-height:250px; }
+.prog .k { color:var(--acc-bright); }
+.prog ol { margin:12px 0 0; padding-left:22px; font-size:16.5px; line-height:2; color:#7f8998; }
+.prog li.on { color:#eef1f5; opacity:1; transform:none; }
+.inbox { font:600 17px/1.6 var(--mo); background:var(--bad-soft); color:var(--bad); border-radius:9px; padding:12px 14px; margin-top:12px; }
+.out { font:700 54px var(--sg); line-height:1; margin-top:12px; }
+.out.bad { color:var(--bad); } .out.ok { color:var(--acc); }
+.eval { font:600 18px var(--mo); border-radius:10px; padding:14px 18px; }
+.eval.bad { background:var(--bad-soft); color:var(--bad); }
+.eval.ok { background:var(--acc-soft); color:#14543a; }
+.line { position:relative; height:120px; }
+.line svg { width:100%; height:100%; }
+.line text { font-family:var(--mo); font-size:14px; fill:var(--ink-2); }
+
+/* cierre */
+.final { display:grid; grid-template-columns:1fr 1fr; gap:22px; }
+.final ul { list-style:none; margin:14px 0 0; padding:0; display:flex; flex-direction:column; gap:11px; font-size:17px; color:var(--ink-2); }
+.final li { padding-left:26px; position:relative; }
+.final li::before { content:""; position:absolute; left:0; top:7px; width:12px; height:12px; border-radius:50%; }
+.final .yes li::before { background:var(--acc); }
+.final .no li::before { border:2px solid var(--warn); }
+.final li b { color:var(--ink); }
+.tagline { font:700 40px var(--sg); letter-spacing:-.02em; text-align:center; margin-top:8px; }
+
+/* panel lateral: estado del programa */
+#side { background:var(--night); color:#eef1f5; padding:22px 22px; display:flex; flex-direction:column; gap:16px; border-left:1px solid var(--night-line); }
+#side .k { font:600 11px var(--mo); letter-spacing:.14em; text-transform:uppercase; color:#7f8998; }
+#side .hd { font:600 17px var(--sg); }
+#side .hd small { display:block; font:400 12px var(--in); color:var(--warn); margin-top:3px; }
+#role { font:600 15px var(--sg); color:var(--acc-bright); }
+.acct { display:grid; grid-template-columns:1fr auto; gap:6px 10px; font-size:14.5px; }
+.acct .v { font:600 14.5px var(--mo); text-align:right; transition:color .4s; }
+.acct .v.up { color:var(--acc-bright); } .acct .v.down { color:#ff8a7a; }
+.acct .lock { color:var(--acc-bright); }
+.st { display:grid; grid-template-columns:96px 1fr; gap:6px 10px; font-size:13.5px; }
+.st span:nth-child(odd) { color:#7f8998; }
+.st span:nth-child(even) { font-family:var(--mo); font-size:12.5px; }
+.st .bad { color:#ff8a7a; } .st .ok { color:var(--acc-bright); }
+#log { font:12.5px/1.7 var(--mo); color:#9aa4b2; display:flex; flex-direction:column; gap:2px; overflow:hidden; }
+#log div { animation:fadein .4s ease; }
+#log div::before { content:"› "; color:var(--acc-bright); }
+.sep { border-top:1px solid var(--night-line); }
+
+/* subtítulos */
+#subs { position:absolute; left:0; right:360px; bottom:22px; display:flex; justify-content:center; pointer-events:none; }
+#subs span { background:rgba(14,17,22,.86); color:#fff; font:500 23px/1.4 var(--in); padding:10px 20px; border-radius:10px; max-width:1050px; text-align:center; }
+body.nosubs #subs { display:none; }
+
+/* controles (fuera del escenario, no salen en la grabación si se recorta al escenario) */
+#ctl { position:absolute; left:0; right:0; bottom:0; height:56px; background:#14171c; color:#cfd6df; display:flex; align-items:center; gap:12px; padding:0 16px; font:13px var(--in); }
+body.rec #ctl { display:none; }
+#ctl button { appearance:none; border:1px solid #2a313c; background:#171c24; color:#eef1f5; font:600 13px var(--in); padding:7px 12px; border-radius:6px; cursor:pointer; }
+#ctl button.main { background:var(--acc); border-color:var(--acc); }
+#bar { flex:1; height:6px; background:#2a313c; border-radius:3px; position:relative; cursor:pointer; }
+#bar i { position:absolute; left:0; top:0; bottom:0; background:var(--acc-bright); border-radius:3px; }
+#tc { font-family:var(--mo); min-width:110px; text-align:right; }
+#help { color:#7b838f; font-size:12px; }
+#count { position:absolute; inset:0; display:none; align-items:center; justify-content:center; font:700 200px var(--sg); color:#fff; background:rgba(14,17,22,.6); z-index:5; }
+</style>
+</head>
+<body>
+<div id="viewport"><div id="stage">
+
+<header id="top">
+  <div class="brand">Harness<small>bounties de código con disputa</small></div>
+  <span class="badge">Maqueta · datos de ejemplo</span>
+  <nav id="steps"></nav>
+</header>
+
+<main id="main">
+
+<!-- PORTADA -->
+<section class="scene" id="s-intro">
+  <div class="eyebrow" style="color:var(--acc-bright)">Dev3pack · demo</div>
+  <h1>Harness</h1>
+  <div class="sub">Pagar por código sin fiarse de quien lo evalúa</div>
+  <div class="chain" data-at="0">
+    <div class="n">Agente de IA<small>escribe el código</small></div><div class="ar">→</div>
+    <div class="n">Control del robot<small><code style="background:#2a313c;color:#eef1f5">limit_speed(...)</code></small></div><div class="ar">→</div>
+    <div class="n">Motores<small>reciben la orden</small></div>
+  </div>
+  <div class="ask" data-at="1">¿Quién decide si es seguro antes de pagar?
+    <span>Hoy: alguien ejecuta unas pruebas, firma «todo bien» y hay que creerle.</span></div>
+  <div class="three" data-at="2">
+    <div><div class="k">1 · REGLAS FIJADAS</div><div class="t">Antes de que nadie trabaje</div></div>
+    <div><div class="k">2 · VEREDICTO CON FIANZA</div><div class="t">Mentir cuesta dinero</div></div>
+    <div><div class="k">3 · FALLO PROBADO EN CADENA</div><div class="t">Con una sola entrada</div></div>
+  </div>
+</section>
+
+<!-- 1 · REGLAS -->
+<section class="scene" id="s-reglas">
+  <div class="row" style="align-items:center"><span class="who buy">Comprador</span><div class="eyebrow">Paso 1 · escribir las reglas</div></div>
+  <h2>Las reglas, escritas como hechos.</h2>
+  <div class="row">
+    <div class="card grow">
+      <div class="k">Nuevo bounty · tarea speed-limiter</div>
+      <p style="font-size:16px;color:var(--ink-2);margin:10px 0 0">Una función del control de un robot móvil. Recibe la velocidad actual y la que pide el planificador, y devuelve la orden de este ciclo.</p>
+      <p style="margin:10px 0 0"><code>limit_speed(current, target, max_speed, max_step) -&gt; int</code></p>
+      <div class="facts">
+        <div class="fact" data-at="1"><span class="n">1</span><span class="type">La orden nunca supera <code>max_speed</code> en ningún sentido.</span><span class="tag">SEGURIDAD</span></div>
+        <div class="fact" data-at="2"><span class="n">2</span><span class="type">La orden nunca cambia más de <code>max_step</code> en un ciclo.</span><span class="tag">SEGURIDAD</span></div>
+        <div class="fact" data-at="3"><span class="n">3</span><span class="type">El robot nunca se aleja del objetivo.</span><span class="tag">SEGURIDAD</span></div>
+      </div>
+    </div>
+    <div class="card" style="width:330px" data-at="4">
+      <div class="k">Dinero y plazos</div>
+      <div class="money" style="margin:12px 0 14px">2 SOL</div>
+      <dl class="kv">
+        <dt>Fianza mínima</dt><dd>0,5 SOL</dd>
+        <dt>Ventana de disputa</dt><dd>24 h</dd>
+        <dt>Plazo del bounty</dt><dd>7 días</dd>
+      </dl>
+      <div style="margin-top:20px"><span class="btn">Preparar entorno →</span></div>
+    </div>
+  </div>
+</section>
+
+<!-- 2 · ENTORNO -->
+<section class="scene" id="s-entorno">
+  <div class="row" style="align-items:center"><span class="who agent">Agente preparador</span><div class="eyebrow">Paso 2 · preparar y aprobar el entorno</div></div>
+  <h2>Un agente convierte los hechos en un entorno.</h2>
+  <div class="agentlog" data-at="0">
+    <div>leyendo 3 hechos del comprador…</div>
+    <div>generando enunciado, tests ocultos y propiedades de Hypothesis…</div>
+    <div data-at="4" class="g">ejecutando los 5 gates contra la solución de referencia… listo</div>
+  </div>
+  <div class="gen">
+    <div class="card" data-at="1"><div class="k">Enunciado · lo ve el autor</div><h3 style="margin-top:8px">Limit the speed command</h3>
+      <p>Entradas y unidades (mm/s), los tres límites y que valores inválidos dan <code>ValueError</code>.</p></div>
+    <div class="card" data-at="2"><div class="k">Tests ocultos · el autor no los ve</div><h3 style="margin-top:8px">5 tests</h3>
+      <div class="hidden-line"></div><div class="hidden-line" style="width:80%"></div><div class="hidden-line" style="width:90%"></div><div class="hidden-line" style="width:60%"></div>
+      <p>Solo se publica su huella.</p></div>
+    <div class="card" data-at="3"><div class="k">Propiedades · una por hecho</div>
+      <div class="prop">|result| ≤ max_speed</div>
+      <div class="prop">|result − current| ≤ max_step</div>
+      <div class="prop">target ≤ current ⇒ result ≤ current<br>target ≥ current ⇒ result ≥ current</div></div>
+  </div>
+  <div class="row" style="align-items:center">
+    <div class="checks grow" data-at="4">
+      <div>La solución de referencia pasa los 5 gates.</div>
+      <div>El código sin implementar falla en <code>tests</code>: el entorno no se aprueba solo.</div>
+    </div>
+    <span class="btn" data-at="4" data-add="5:pressed"><span data-hide="5">Aprobar entorno</span><span data-show="5">Aprobado ✓</span></span>
+  </div>
+</section>
+
+<!-- 3 · BOUNTY -->
+<section class="scene" id="s-bounty">
+  <div class="row" style="align-items:center"><span class="who buy">Comprador</span><div class="eyebrow">Paso 3 · abrir el bounty</div></div>
+  <h2>El dinero y las reglas quedan bloqueados.</h2>
+  <div class="row">
+    <div class="tx" style="width:470px" data-at="0">
+      <div class="k">Transacción · open_bounty</div>
+      <div style="font:700 46px var(--sg);margin:14px 0 16px">2 SOL <span style="font-size:20px;color:#9aa4b2;font-weight:500">→ programa</span></div>
+      <dl class="kv">
+        <dt>Tarea</dt><dd>speed-limiter</dd>
+        <dt>Fianza mínima</dt><dd>0.5 SOL</dd>
+        <dt>Ventana</dt><dd>24 h</dd>
+        <dt>Plazo</dt><dd>7 días</dd>
+        <dt>Máscara exigida</dt><dd>31 (los 5 gates)</dd>
+      </dl>
+    </div>
+    <div class="grow" style="display:flex;flex-direction:column;gap:14px">
+      <div class="digests" data-at="1">
+        <div class="k" style="font:600 11.5px var(--mo);letter-spacing:.12em;color:var(--ink-3)">HUELLAS (DIGESTS) FIJADAS · VALORES DE EJEMPLO</div>
+        <div class="dg"><span>Código de partida</span><span class="h">sha256:4e1a…b07c</span><span class="lk">🔒</span></div>
+        <div class="dg"><span>Tests ocultos</span><span class="h">sha256:a93f…12de</span><span class="lk">🔒</span></div>
+        <div class="dg"><span>Imagen de los gates</span><span class="h">sha256:7c20…e5f1</span><span class="lk">🔒</span></div>
+        <div class="dg"><span>Propiedad en la cadena</span><span class="h">never_moves_away · v1</span><span class="lk">🔒</span></div>
+      </div>
+      <div class="note good" data-at="2"><b>Nadie puede cambiar las reglas a partir de aquí, tampoco el comprador.</b> Un veredicto calculado con otros tests u otra imagen se rechaza.</div>
+    </div>
+  </div>
+</section>
+
+<!-- 4 · VEREDICTO -->
+<section class="scene" id="s-veredicto">
+  <div class="row" style="align-items:center"><div class="eyebrow">Paso 4 · candidato y veredicto</div></div>
+  <h2>Un runner dice que todo pasa, y lo respalda con una fianza.</h2>
+  <div class="row">
+    <div class="card grow" data-at="0">
+      <span class="who auth">Autor</span>
+      <h3 style="margin-top:12px">Envía el candidato 1 · <span class="mono" style="font-size:15px">submit_candidate</span></h3>
+      <dl class="kv" style="margin-top:12px">
+        <dt>Huella del código</dt><dd class="mono" style="font-weight:400">sha256:9f3c…41aa</dd>
+        <dt>Firmado por</dt><dd>el autor, con su propia clave</dd>
+      </dl>
+    </div>
+    <div class="card grow" data-at="1">
+      <span class="who run">Runner A</span>
+      <h3 style="margin-top:12px">Publica el veredicto · <span class="mono" style="font-size:15px">post_verdict</span></h3>
+      <div class="gates">
+        <div class="gate pass">protected<small>pasa</small></div><div class="gate pass">tests<small>5 de 5</small></div>
+        <div class="gate pass">types<small>pasa</small></div><div class="gate pass">properties<small>pasa</small></div><div class="gate pass">fuzz<small>pasa</small></div>
+      </div>
+      <div style="margin-top:14px;font-size:17px" data-at="2">Fianza depositada: <b class="mono">0.5 SOL</b></div>
+    </div>
+  </div>
+  <div class="card" data-at="3">
+    <div class="row" style="align-items:baseline"><span class="k">Ventana de disputa</span><span class="pill" style="background:var(--warn-soft);color:var(--warn)">abierta · quedan 24 h</span></div>
+    <div class="winbar"><i></i></div>
+    <p style="margin:12px 0 0;font-size:16px;color:var(--ink-2)">Mientras está abierta, cualquiera puede volver a ejecutar los gates. El pago no sale hasta que se cierre.</p>
+  </div>
+</section>
+
+<!-- 5 · DISPUTA -->
+<section class="scene" id="s-disputa">
+  <div class="row" style="align-items:center"><div class="eyebrow">Paso 5 · disputa en la cadena</div></div>
+  <h2>Ese veredicto era falso. Se prueba con una entrada.</h2>
+  <div class="dispute">
+    <div class="card" data-at="1">
+      <span class="who chal">Retador</span>
+      <p style="font-size:15px;color:var(--ink-2);margin:12px 0 0">Vuelve a ejecutar los gates en su máquina:</p>
+      <div class="gates" style="gap:5px">
+        <div class="gate pass" style="min-width:0;font-size:12.5px">prot.</div><div class="gate pass" style="min-width:0;font-size:12.5px">tests</div>
+        <div class="gate pass" style="min-width:0;font-size:12.5px">types</div><div class="gate fail" style="min-width:0;font-size:12.5px">props</div>
+      </div>
+      <div class="inbox">current = 0<br>target = −2<br>max_speed = 1<br>max_step = 1</div>
+      <div style="margin-top:10px" data-at="2"><span class="pill bad">challenge_counterexample →</span></div>
+    </div>
+    <div class="prog" data-at="2">
+      <div class="k" style="font:600 11.5px var(--mo);letter-spacing:.12em">PROGRAMA HARNESS · UNA TRANSACCIÓN</div>
+      <ol>
+        <li data-at="2">Comprueba que hay un veredicto abierto</li>
+        <li data-at="3">Llama al candidato con la entrada</li>
+        <li data-at="3">Lee la salida</li>
+        <li data-at="4">Evalúa la propiedad</li>
+        <li data-at="5">Reparte la fianza</li>
+      </ol>
+    </div>
+    <div class="card" data-at="3">
+      <span class="who auth">Candidato 1</span>
+      <p style="font-size:15px;color:var(--ink-2);margin:12px 0 0">limit_speed(0, −2, 1, 1) devuelve</p>
+      <div class="out bad">1</div>
+      <p style="font-size:15px;color:var(--bad);margin:8px 0 0">Avanza cuando se le pidió retroceder.</p>
+    </div>
+  </div>
+  <div class="row" style="align-items:center">
+    <div class="line grow" data-at="3">
+      <svg viewBox="0 0 700 120">
+        <defs><marker id="mr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#c0392b"/></marker></defs>
+        <line x1="40" y1="70" x2="660" y2="70" stroke="#cfcbc0" stroke-width="2"/>
+        <g><line x1="100" y1="62" x2="100" y2="78" stroke="#7b838f"/><text x="88" y="100">−2</text>
+           <line x1="225" y1="62" x2="225" y2="78" stroke="#7b838f"/><text x="213" y="100">−1</text>
+           <line x1="350" y1="62" x2="350" y2="78" stroke="#7b838f"/><text x="346" y="100">0</text>
+           <line x1="475" y1="62" x2="475" y2="78" stroke="#7b838f"/><text x="471" y="100">1</text>
+           <line x1="600" y1="62" x2="600" y2="78" stroke="#7b838f"/><text x="596" y="100">2</text></g>
+        <circle cx="100" cy="70" r="9" fill="#2f5fd0"/><text x="64" y="40" style="fill:#2f5fd0">objetivo</text>
+        <circle cx="350" cy="70" r="9" fill="#14171c"/><text x="322" y="40">actual</text>
+        <path d="M360,56 L466,56" stroke="#c0392b" stroke-width="4" marker-end="url(#mr)"/><text x="482" y="40" style="fill:#c0392b">orden</text>
+      </svg>
+    </div>
+    <div class="eval bad" style="width:430px" data-at="4">target ≤ current ⇒ result ≤ current<br>−2 ≤ 0 ⇒ 1 ≤ 0 &nbsp;<b>FALSO</b></div>
+  </div>
+  <div class="note bad" data-at="5"><b>Veredicto anulado.</b> La fianza del runner A (0,5 SOL) pasa al retador. El candidato 1 queda marcado como roto. Los 2 SOL siguen bloqueados para otro candidato.</div>
+</section>
+
+<!-- 6 · PAGO -->
+<section class="scene" id="s-pago">
+  <div class="row" style="align-items:center"><div class="eyebrow">Paso 6 · candidato correcto y pago</div></div>
+  <h2>Un candidato correcto: la disputa no prospera y se paga.</h2>
+  <div class="row">
+    <div class="card grow" data-at="0">
+      <div class="row"><span class="who auth">Candidato 2</span><span class="who run">Runner B · fianza 0,5 SOL</span></div>
+      <div class="gates">
+        <div class="gate pass">protected</div><div class="gate pass">tests</div><div class="gate pass">types</div><div class="gate pass">properties</div><div class="gate pass">fuzz</div>
+      </div>
+    </div>
+    <div class="card" style="width:420px" data-at="1">
+      <span class="who chal">Retador</span>
+      <p style="font-size:15px;color:var(--ink-2);margin:12px 0 0">Misma entrada: limit_speed(0, −2, 1, 1) devuelve</p>
+      <div class="out ok">−1</div>
+    </div>
+  </div>
+  <div class="row" style="align-items:center">
+    <div class="line grow" data-at="1">
+      <svg viewBox="0 0 700 120">
+        <defs><marker id="mg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#1f9d6b"/></marker></defs>
+        <line x1="40" y1="70" x2="660" y2="70" stroke="#cfcbc0" stroke-width="2"/>
+        <g><line x1="100" y1="62" x2="100" y2="78" stroke="#7b838f"/><text x="88" y="100">−2</text>
+           <line x1="225" y1="62" x2="225" y2="78" stroke="#7b838f"/><text x="213" y="100">−1</text>
+           <line x1="350" y1="62" x2="350" y2="78" stroke="#7b838f"/><text x="346" y="100">0</text>
+           <line x1="475" y1="62" x2="475" y2="78" stroke="#7b838f"/><text x="471" y="100">1</text>
+           <line x1="600" y1="62" x2="600" y2="78" stroke="#7b838f"/><text x="596" y="100">2</text></g>
+        <circle cx="100" cy="70" r="9" fill="#2f5fd0"/><text x="64" y="40" style="fill:#2f5fd0">objetivo</text>
+        <circle cx="350" cy="70" r="9" fill="#14171c"/><text x="322" y="40">actual</text>
+        <path d="M340,56 L234,56" stroke="#1f9d6b" stroke-width="4" marker-end="url(#mg)"/><text x="196" y="40" style="fill:#1f9d6b">orden</text>
+      </svg>
+    </div>
+    <div class="eval ok" style="width:430px" data-at="1">−2 ≤ 0 ⇒ −1 ≤ 0 &nbsp;<b>SE CUMPLE</b><br><span style="font-weight:400;font-size:15px">La disputa se rechaza. No cambia ningún saldo.</span></div>
+  </div>
+  <div class="card" data-at="2">
+    <div class="row" style="align-items:baseline"><span class="k">Ventana de disputa</span><span class="pill ok" data-at="2">cerrada sin disputa ganada</span></div>
+    <div class="winbar" data-add="2:full"><i></i></div>
+  </div>
+  <div class="note good" data-at="3" style="font-size:19px"><b>finalize_and_pay:</b> 2 SOL al autor del candidato 2. El runner B recupera su fianza. El veredicto queda definitivo.</div>
+</section>
+
+<!-- CIERRE -->
+<section class="scene" id="s-cierre">
+  <div class="eyebrow">Qué es real y qué es maqueta</div>
+  <h2>Lo que habéis visto, separado con honestidad.</h2>
+  <div class="final">
+    <div class="card yes" data-at="0"><div class="k" style="color:var(--acc)">Existe hoy y se puede ejecutar</div>
+      <ul>
+        <li><b>Los cinco gates</b> de Harness: protected, tests, types, properties y fuzz.</li>
+        <li><b>La tarea speed-limiter</b>, con los candidatos <code>planted</code> y <code>oracle</code>.</li>
+        <li><b>El contraejemplo</b> <code>(0, −2, 1, 1)</code>: lo encontró Hypothesis en una ejecución real. <code>planted</code> pasa los tests y falla en properties; <code>oracle</code> pasa todo.</li>
+      </ul></div>
+    <div class="card no" data-at="1"><div class="k" style="color:var(--warn)">Maqueta o por construir</div>
+      <ul>
+        <li><b>Esta interfaz</b>, las cuentas, los saldos y las huellas: datos de ejemplo.</li>
+        <li><b>El programa de fianza, ventana y disputa</b>: diseñado, sin construir ni desplegar.</li>
+        <li><b>El agente preparador</b> de entornos.</li>
+        <li><b>El coste de cómputo</b> de una disputa en Solana: sin medir.</li>
+      </ul></div>
+  </div>
+  <div class="tagline" data-at="2">Pagar por código sin fiarse de quien lo evalúa.</div>
+</section>
+
+</main>
+
+<aside id="side">
+  <div><div class="hd">Programa en Solana<small>maqueta · no desplegado</small></div></div>
+  <div><div class="k">Actúa ahora</div><div id="role">—</div></div>
+  <div class="sep"></div>
+  <div><div class="k" style="margin-bottom:8px">Saldos (SOL)</div><div class="acct" id="acct"></div></div>
+  <div class="sep"></div>
+  <div><div class="k" style="margin-bottom:8px">Estado del bounty</div><div class="st" id="st"></div></div>
+  <div class="sep"></div>
+  <div style="flex:1;min-height:0;display:flex;flex-direction:column"><div class="k" style="margin-bottom:8px">Instrucciones</div><div id="log"></div></div>
+</aside>
+
+<div id="subs"><span id="subtext"></span></div>
+<div id="count"></div>
+</div></div>
+
+<div id="ctl">
+  <button id="bprev" title="Paso anterior (←)">←</button>
+  <button id="bplay" class="main" title="Reproducir / pausa (espacio)">▶ Reproducir</button>
+  <button id="bnext" title="Paso siguiente (→)">→</button>
+  <div id="bar"><i></i></div>
+  <span id="tc">0:00 / 0:00</span>
+  <button id="bsubs" title="Subtítulos (S)">Subtítulos</button>
+  <button id="brec" title="Modo grabación (G)">Grabar</button>
+  <span id="help">← → pasos · espacio reproduce · S subtítulos · G grabación · Esc sale</span>
+</div>
+
+<script src="guion.js"></script>
+<script>
+(function () {
+  const G = window.GUION;
+  // Lista plana de pasos, con el tiempo en que empieza cada uno.
+  const flat = []; let t0 = 0;
+  G.forEach((s, si) => s.cues.forEach((c, ci) => { flat.push({ ...c, si, ci, start: t0 }); t0 += c.d; }));
+  const TOTAL = t0;
+
+  const INIT = { role: "—", comprador: 10, escrow: 0, autor: 1, runnerA: 2, runnerB: 2, retador: 1, fianza: 0,
+    reglas: "sin fijar", candidato: "—", veredicto: "—", ventana: "—" };
+  const ACCTS = [["comprador", "Comprador"], ["escrow", "Bounty bloqueado"], ["fianza", "Fianza en juego"],
+    ["autor", "Autor"], ["runnerA", "Runner A"], ["runnerB", "Runner B"], ["retador", "Retador"]];
+  const STATE = [["reglas", "Reglas"], ["candidato", "Candidato"], ["veredicto", "Veredicto"], ["ventana", "Ventana"]];
+
+  const $ = (q, el = document) => el.querySelector(q);
+  const stage = $("#stage"), steps = $("#steps");
+  let idx = 0, playing = false, timer = null, startedAt = 0, prev = null;
+
+  G.forEach((s, si) => {
+    const b = document.createElement("button");
+    b.textContent = si === 0 || si === G.length - 1 ? s.title : `${si} · ${s.title}`;
+    b.onclick = () => { go(flat.findIndex(f => f.si === si)); };
+    steps.appendChild(b);
+  });
+
+  function stateAt(i) {
+    const st = { ...INIT }, log = [];
+    for (let k = 0; k <= i; k++) { Object.assign(st, flat[k].set || {}); (flat[k].log || []).forEach(l => log.push(l)); }
+    return { st, log };
+  }
+  const fmt = v => v.toLocaleString("es-ES", { minimumFractionDigits: 1, maximumFractionDigits: 2 });
+
+  function render() {
+    const c = flat[idx];
+    const sceneEl = document.getElementById("s-" + G[c.si].id);
+    document.querySelectorAll(".scene").forEach(s => s.classList.toggle("cur", s === sceneEl));
+    [...steps.children].forEach((b, si) => { b.classList.toggle("cur", si === c.si); b.classList.toggle("past", si < c.si); });
+    sceneEl.querySelectorAll("[data-at]").forEach(el => el.classList.toggle("on", +el.dataset.at <= c.ci));
+    sceneEl.querySelectorAll("[data-add]").forEach(el => {
+      const [k, cls] = el.dataset.add.split(":"); el.classList.toggle(cls, +k <= c.ci);
+    });
+    sceneEl.querySelectorAll("[data-hide]").forEach(el => el.style.display = +el.dataset.hide <= c.ci ? "none" : "");
+    sceneEl.querySelectorAll("[data-show]").forEach(el => el.style.display = +el.dataset.show <= c.ci ? "" : "none");
+
+    const { st, log } = stateAt(idx);
+    $("#role").textContent = st.role;
+    $("#acct").innerHTML = ACCTS.map(([k, n]) => {
+      const was = prev ? prev[k] : st[k];
+      const cls = st[k] > was ? "up" : st[k] < was ? "down" : "";
+      return `<span>${n}</span><span class="v ${cls} ${k === "escrow" && st[k] > 0 ? "lock" : ""}">${fmt(st[k])}</span>`;
+    }).join("");
+    $("#st").innerHTML = STATE.map(([k, n]) => {
+      const v = st[k]; const cls = /anulado|roto/.test(v) ? "bad" : /definitivo|pagado|fijadas/.test(v) ? "ok" : "";
+      return `<span>${n}</span><span class="${cls}">${v}</span>`;
+    }).join("");
+    $("#log").innerHTML = log.slice(-9).map(l => `<div>${l}</div>`).join("");
+    prev = st;
+    $("#subtext").textContent = c.say;
+    tick();
+  }
+
+  function tick() {
+    const c = flat[idx];
+    const t = playing ? Math.min(c.start + (performance.now() - startedAt) / 1000, c.start + c.d) : c.start;
+    $("#bar i").style.width = (t / TOTAL * 100) + "%";
+    const m = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+    $("#tc").textContent = `${m(t)} / ${m(TOTAL)}`;
+  }
+  setInterval(() => playing && tick(), 200);
+
+  function go(i) {
+    idx = Math.max(0, Math.min(flat.length - 1, i));
+    render();
+    if (playing) schedule();
+  }
+  function schedule() {
+    clearTimeout(timer); startedAt = performance.now();
+    timer = setTimeout(() => {
+      if (idx < flat.length - 1) go(idx + 1); else pause();
+    }, flat[idx].d * 1000);
+  }
+  function play() { playing = true; $("#bplay").textContent = "❚❚ Pausa"; schedule(); }
+  function pause() { playing = false; clearTimeout(timer); $("#bplay").textContent = "▶ Reproducir"; tick(); }
+
+  // Modo grabación: escenario a pantalla completa, sin controles, cuenta atrás y arranque desde el principio.
+  function record() {
+    document.body.classList.add("rec"); fit(); pause(); idx = 0; prev = null; render();
+    const cnt = $("#count"); let n = 3; cnt.style.display = "flex"; cnt.textContent = n;
+    const iv = setInterval(() => {
+      n--; if (n > 0) { cnt.textContent = n; return; }
+      clearInterval(iv); cnt.style.display = "none"; play();
+    }, 1000);
+  }
+  function exitRec() { document.body.classList.remove("rec"); fit(); }
+
+  $("#bprev").onclick = () => go(idx - 1);
+  $("#bnext").onclick = () => go(idx + 1);
+  $("#bplay").onclick = () => playing ? pause() : play();
+  $("#bsubs").onclick = () => document.body.classList.toggle("nosubs");
+  $("#brec").onclick = record;
+  $("#bar").onclick = e => {
+    const r = e.currentTarget.getBoundingClientRect(); const t = (e.clientX - r.left) / r.width * TOTAL;
+    let i = flat.findIndex(f => f.start + f.d > t); go(i < 0 ? flat.length - 1 : i);
+  };
+  document.addEventListener("keydown", e => {
+    if (e.key === "ArrowRight") go(idx + 1);
+    else if (e.key === "ArrowLeft") go(idx - 1);
+    else if (e.key === " ") { e.preventDefault(); playing ? pause() : play(); }
+    else if (e.key === "s" || e.key === "S") document.body.classList.toggle("nosubs");
+    else if (e.key === "g" || e.key === "G") record();
+    else if (e.key === "Escape") { pause(); exitRec(); }
+    else if (e.key === "Home") go(0);
+  });
+
+  function fit() {
+    const vp = $("#viewport"); const r = vp.getBoundingClientRect();
+    stage.style.transform = `scale(${Math.min(r.width / 1600, r.height / 900)})`;
+  }
+  window.addEventListener("resize", fit);
+
+  const q = new URLSearchParams(location.search);
+  if (q.get("subs") === "0") document.body.classList.add("nosubs");
+  if (q.has("paso")) idx = Math.max(0, flat.findIndex(f => G[f.si].id === q.get("paso")));
+  fit(); render();
+  if (q.has("grabar")) record();
+  window.__demo = { go, flat, TOTAL };
+})();
+</script>
+</body>
+</html>
