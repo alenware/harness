@@ -1,0 +1,4 @@
+# Scripts that build the demo video. They are one-off tooling, not part of
+# the product, so the repository lint and format checks skip them.
+extend = "../../../pyproject.toml"
+extend-exclude = ["*.py"]
