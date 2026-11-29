@@ -12,6 +12,7 @@ window.lawbountyEscrowReady = (async () => {
   const id = new PublicKey(idl.address);
   const rpc = new Connection("https://api.devnet.solana.com", "confirmed");
   const chain = "solana:devnet";
+  const devnetScope = "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1";
   const utf8 = (value) => new TextEncoder().encode(value);
   const join = (...parts) => {
     const result = new Uint8Array(parts.reduce((n, part) => n + part.length, 0));
@@ -27,6 +28,14 @@ window.lawbountyEscrowReady = (async () => {
   const hash = async (value) => hex(new Uint8Array(await crypto.subtle.digest("SHA-256", value)));
   const spkiPrefix = Uint8Array.from([48, 42, 48, 5, 6, 3, 43, 101, 112, 3, 33, 0]);
   const base64 = (bytes) => btoa(String.fromCharCode(...bytes));
+  function base58(bytes) {
+    const alphabet = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+    let leading = 0;
+    while (leading < bytes.length && bytes[leading] === 0) leading++;
+    let encoded = "";
+    for (let value = BigInt("0x" + hex(bytes)); value > 0n; value /= 58n) encoded = alphabet[Number(value % 58n)] + encoded;
+    return "1".repeat(leading) + encoded;
+  }
   const from64 = (value) => {
     if (typeof value !== "string" || value.length > 256) throw new Error("Invalid base64 value.");
     const bytes = Uint8Array.from(atob(value), (c) => c.charCodeAt(0));
@@ -137,18 +146,33 @@ window.lawbountyEscrowReady = (async () => {
   }
   async function send(session, instructions, status) {
     const { wallet, account } = session;
+    const metaMask = wallet.name === "MetaMask";
     const feature = wallet.features["solana:signTransaction"];
-    if (!account.chains.includes(chain) || !feature?.signTransaction) {
+    const scopedSend = wallet.features["solana:signAndSendTransaction"];
+    if (!(account.chains.includes(chain) || (metaMask && account.chains.includes(devnetScope))) ||
+        (metaMask ? !scopedSend?.signAndSendTransaction : !feature?.signTransaction)) {
       throw new Error("Connect a wallet account that supports transaction signing on Solana devnet.");
     }
     const { blockhash, lastValidBlockHeight } = await rpc.getLatestBlockhash();
     const tx = new Transaction({feePayer: key(account.address), blockhash, lastValidBlockHeight}).add(...instructions);
-    const message = hex(tx.serializeMessage());
+    const message = tx.serializeMessage();
+    const transaction = tx.serialize({requireAllSignatures:false, verifySignatures:false});
     status("Approve this devnet transaction in your wallet.");
-    const [result] = await feature.signTransaction({account, chain, transaction: tx.serialize({requireAllSignatures:false, verifySignatures:false})});
-    const signed = Transaction.from(result.signedTransaction);
-    if (hex(signed.serializeMessage()) !== message || !signed.verifySignatures()) throw new Error("Wallet returned a different or invalid transaction.");
-    const signature = await rpc.sendRawTransaction(signed.serialize(), {maxRetries: 2});
+    let signature;
+    if (metaMask) {
+      // The injected MetaMask sign-only method uses its active scope. The send method selects the requested scope.
+      const [result] = await scopedSend.signAndSendTransaction({account, chain:devnetScope, transaction});
+      const signer = await crypto.subtle.importKey("raw", key(account.address).toBytes(), "Ed25519", false, ["verify"]);
+      if (result.signature?.length !== 64 || !await crypto.subtle.verify("Ed25519", signer, result.signature, message)) {
+        throw new Error("MetaMask returned a signature for a different transaction. Check your activity before retrying.");
+      }
+      signature = base58(result.signature);
+    } else {
+      const [result] = await feature.signTransaction({account, chain, transaction});
+      const signed = Transaction.from(result.signedTransaction);
+      if (hex(signed.serializeMessage()) !== hex(message) || !signed.verifySignatures()) throw new Error("Wallet returned a different or invalid transaction.");
+      signature = await rpc.sendRawTransaction(signed.serialize(), {maxRetries: 2});
+    }
     status("Submitted to devnet. Waiting for confirmation.", signature);
     for (let attempt = 0; attempt < 35; attempt++) {
       const [{value}, height] = await Promise.all([rpc.getSignatureStatuses([signature]), rpc.getBlockHeight()]);

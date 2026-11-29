@@ -1445,9 +1445,12 @@ const supportsSolana = (chains) => Array.isArray(chains) &&
   chains.some((chain) => typeof chain === "string" && chain.startsWith("solana:"));
 const isSolanaAddress = (address) => typeof address === "string" &&
   /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(address);
+const isDevnetPage = () => /^#\/devnet(?:[/?]|$)/.test(location.hash);
 
 function renderWalletDialog() {
   walletButton.textContent = walletAddress ? "Wallet · " + short(walletAddress, 4, 4) : "Connect wallet";
+  const devnetWallet = document.querySelector('[data-live="connect"]');
+  if (devnetWallet) devnetWallet.textContent = walletAddress ? "Wallet connected · " + short(walletAddress, 4, 4) : "Connect wallet";
   if (!dlg.open || document.getElementById("dlg-eyebrow").textContent !== "Wallet") return;
   let html = "";
   if (walletAddress) {
@@ -1465,7 +1468,7 @@ function renderWalletDialog() {
   }
   document.getElementById("dlg-body").innerHTML = html +
     '<p role="status" class="sub">' + esc(walletStatus) + '</p>' +
-    (/^#\/devnet(?:[/?]|$)/.test(location.hash)
+    (isDevnetPage()
       ? '<p class="state-note no">Use a wallet account with Solana devnet signing enabled.</p>'
       : '<p class="state-note no">Bounties, proofs and payouts on this page still use demo data.</p>');
 }
@@ -1527,6 +1530,10 @@ async function connectWallet(wallet) {
     activeWallet = wallet;
     walletStatus = "";
     updateWalletAccount(accounts);
+    if (isDevnetPage() && dlg.open && document.getElementById("dlg-eyebrow").textContent === "Wallet") {
+      lastFocus = document.querySelector("[data-live-guided-action]") || lastFocus;
+      closeDialog();
+    }
   } catch {
     walletStatus = "Connection was canceled or the wallet is unavailable.";
   } finally {
@@ -1591,6 +1598,7 @@ function route(force) {
       if (location.hash !== routeHash) return;
       render(main, () => walletAccount && activeWallet ? {wallet:activeWallet, account:walletAccount} : null,
         () => walletButton.click(), parts[1], query);
+      renderWalletDialog();
     }).catch(() => {
       if (location.hash === routeHash) main.textContent = "The devnet escrow could not be loaded. Reload and try again.";
     });

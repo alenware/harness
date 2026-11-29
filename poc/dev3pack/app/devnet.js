@@ -243,7 +243,7 @@ window.lawbountyDevnetReady = (async () => {
       for (const name of ["open", "submit", "record"]) form(name).hidden = true;
       const card = document.createElement("div");
       card.className = "card";
-      card.innerHTML = '<div class="card-b"><h2>Bend 2-of-2 demo</h2><p></p><button type="button" class="btn btn-pink"></button></div>';
+      card.innerHTML = '<div class="card-b"><h2>Bend 2-of-2 demo</h2><p></p><button type="button" class="btn btn-pink" data-live-guided-action></button></div>';
       form("open").before(card);
       const button = card.querySelector("button");
       const description = card.querySelector("p");
