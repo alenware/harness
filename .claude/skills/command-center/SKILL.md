@@ -1,7 +1,7 @@
 ---
 name: command-center
 description: "Asumir el centro de mando de un proyecto mientras otras ramas trabajan en paralelo: detectar qué ramas, worktrees y sesiones están activas ahora mismo, mandar un explorador Sonnet de solo lectura a cada una, cruzar sus informes para ver solapes, conflictos y bloqueos, y llevar cada decisión de coordinación (orden de merge, qué enfoque gana, parar o redirigir una rama, cambios de alcance) a un fork Opus 5.5 en esfuerzo High que la razona antes de presentársela al usuario. Úsala cuando el usuario diga \"command center\", \"centro de mando\", \"toma el mando de <proyecto>\", \"revisa las ramas que están trabajando\", \"qué está pasando en las otras ramas\" o \"coordina las ramas\". No la uses para revisar un solo PR (eso es code-review), para comparar el plan con lo hecho (eso es sticktoplan) ni para implementar trabajo dentro de una rama."
-argument-hint: "<proyecto> [--ventana 72h] [--ramas a,b,c]"
+argument-hint: "<proyecto> [--base <rama>] [--ventana 72h] [--ramas a,b,c]"
 ---
 
 # Command Center
@@ -21,10 +21,11 @@ Regla de oro: el centro **no toca** las ramas de otros. Nada de `checkout`, `sta
 - `<proyecto>`: nombre o ruta (p. ej. `harness`). Si no se da, usa el repo del directorio actual. Si la sesión está en una carpeta que no es el proyecto, muévela con `change_directory` antes de leer nada.
 - `--ventana`: cuánto tiempo atrás cuenta como "trabajando ahora". Por defecto **72h**.
 - `--ramas`: lista explícita; si se da, sáltate la detección y usa esas.
+- `--base`: rama base explícita (ver paso 1).
 
 ## 1. Preparar el centro
 
-1. Rama base: `git symbolic-ref refs/remotes/origin/HEAD` (o `main`/`master` si no existe). Haz **un** `git fetch --all --prune` al empezar para ver ramas remotas al día; es la única escritura de refs que hace el centro.
+1. Rama base: la de `--base` si se da. Si no, en Dev3pack es **`hackathon/dev3pack-poc`**, porque los PRs van contra ella (AGENTS.md, «Dev3pack coordination»), y las decisiones compartidas se registran en el [issue #13](https://github.com/alenware/harness/issues/13). En otro proyecto, `git symbolic-ref refs/remotes/origin/HEAD` (o `main`/`master`). Haz **un** `git fetch --all --prune` al empezar para ver ramas remotas al día; es la única escritura de refs que hace el centro.
 2. Archivo de estado: `$(git rev-parse --git-common-dir)/command-center/estado.md`. Vive dentro de `.git`, así que no ensucia el repo ni sale en diffs, y lo comparten todos los worktrees. Si existe, léelo: trae las rondas anteriores, el SHA que tenía cada rama y las decisiones tomadas.
 3. **Asegurar el modelo del Decisor.** Un fork hereda el modelo y el esfuerzo del centro, y la herramienta Agent ignora `model` y `effort` en un fork. Por eso el fork solo es Opus 5.5 High si el centro lo es:
    - Comprueba el modelo del centro (está en tu propio prompt de sistema: debe ser `claude-opus-5-5`).
