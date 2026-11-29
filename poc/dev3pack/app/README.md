@@ -20,7 +20,7 @@ Then open <http://127.0.0.1:8770>.
 
 | Route | Shows |
 |---|---|
-| `#/bounties` | The featured live Devnet bounty, plus prototype bounties with tags and filters kept in the URL |
+| `#/bounties` | The live Devnet bounty and prototypes in one filterable list |
 | `#/bounty/<id>` | Rules, candidates, escrow steps and the activity log of one bounty |
 | `#/disputes` | Counterexamples, upheld and rejected |
 | `#/leaderboard/challengers`, `#/leaderboard/runners` | Rankings |
@@ -82,6 +82,8 @@ with Subresource Integrity. The asset matches
 The webpage needs no build step or package installation.
 `demo-proof.json` contains the exact public candidate and proof from PR #23 for
 the guided demo. The client checks both digests before requesting a signature.
+The paid bounty report also offers these same files to download after checking
+their hashes against the recorded Devnet submission.
 
 ## Open questions
 

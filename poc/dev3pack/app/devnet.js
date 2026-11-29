@@ -8,7 +8,9 @@ window.lawbountyDevnetReady = (async () => {
   const explorer = (type, value) => "https://explorer.solana.com/" + type + "/" + encodeURIComponent(value) + "?cluster=devnet";
   const download = (name, value) => {
     const link = document.createElement("a");
-    link.href = URL.createObjectURL(new Blob([JSON.stringify(value, null, 2) + "\n"], {type:"application/json"}));
+    const file = value instanceof Uint8Array ? new Blob([value],{type:"application/octet-stream"})
+      : new Blob([JSON.stringify(value, null, 2) + "\n"], {type:"application/json"});
+    link.href = URL.createObjectURL(file);
     link.download = name;
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 1000);
@@ -35,22 +37,27 @@ window.lawbountyDevnetReady = (async () => {
   };
   const bountyStateClass = (state) => "pill p-" + ({Open:"blue", Verified:"teal", Paid:"green", Refunded:"grey"})[state];
 
-  async function fillBountyRow(row) {
-    const state = row.querySelector("[data-featured-state]");
-    try {
-      const bounty = await get(row.dataset.featuredBounty, "Bounty");
-      state.className = bountyStateClass(bounty.state);
-      state.textContent = bounty.state;
-      row.querySelector("[data-featured-amount]").textContent = showAmount(bounty.amount) + " SOL";
-      const funder = row.querySelector("[data-featured-funder]");
-      funder.textContent = shorten(bounty.funder,6,4);
-      funder.title = bounty.funder;
-      row.querySelector("[data-featured-threshold]").textContent = `${bounty.threshold} of ${bounty.verifiers.length}`;
-    } catch {
-      state.textContent = "Devnet status unavailable";
-    }
+  async function readMarketBounty(address) {
+    const bounty = await get(address, "Bounty");
+    const rewardText = showAmount(bounty.amount);
+    return {state:bounty.state, stateClass:bountyStateClass(bounty.state), funder:bounty.funder, rewardText, reward:Number(rewardText)};
   }
-  function renderPaidReport(main, featured) {
+
+  function decodeBendFile(value) {
+    if (typeof value !== "string" || value.length > Math.ceil(maxProofBytes / 3) * 4) throw new Error("Each Bend file must be at most 128 KiB.");
+    const bytes = Uint8Array.from(atob(value), (character) => character.charCodeAt(0));
+    if (!bytes.length || bytes.length > maxProofBytes) throw new Error("Each Bend file must contain between 1 byte and 128 KiB.");
+    return bytes;
+  }
+
+  async function loadPublishedProof() {
+    const response = await fetch("./demo-proof.json");
+    if (!response.ok) throw new Error("The published Bend files are unavailable.");
+    const bundle = await response.json();
+    return {candidate:decodeBendFile(bundle.candidate), proof:decodeBendFile(bundle.proof)};
+  }
+
+  function renderPaidReport(main, featured, showFiles) {
     const steps = ["Bounty opened", "Proof submitted", "Receipts verified", "Paid"];
     main.innerHTML = `
       <section class="page wrap devnet-page" aria-labelledby="bend-report-title">
@@ -76,6 +83,15 @@ window.lawbountyDevnetReady = (async () => {
                 <dt>Proof digest</dt><dd data-bend-proof></dd>
               </dl>
               <p class="offchain">The escrow accepted two signed receipts for this Bend proof.</p>
+            </section>
+            <section class="card" data-bend-files tabindex="-1" aria-labelledby="bend-files-title">
+              <div class="card-h"><h2 id="bend-files-title">Submission files</h2></div>
+              <div class="card-b devnet-body"><p class="sub">Downloads are checked against the hashes recorded on Devnet.</p>
+                <div class="devnet-actions">
+                  <button type="button" class="btn btn-line" data-bend-file-candidate>Download CANDIDATE.bend</button>
+                  <button type="button" class="btn btn-line" data-bend-file-proof>Download PROOF.bend</button>
+                </div><p class="sub" role="status" data-bend-file-status></p>
+              </div>
             </section>
             <section class="card" aria-labelledby="bend-digests-title">
               <div class="card-h"><h2 id="bend-digests-title">Digests locked at open</h2><span class="sub">SHA-256</span></div>
@@ -135,11 +151,28 @@ window.lawbountyDevnetReady = (async () => {
         if (await api.policyDigest(policy) === bounty.policy_digest) download("bounty-policy.json",policy);
         else value("download-status","The policy digest does not match Devnet.");
       });
+      let publishedFiles;
+      for (const name of ["candidate","proof"]) {
+        field("file-" + name).addEventListener("click", async () => {
+          try {
+            value("file-status","Checking the file against Devnet…");
+            publishedFiles ??= loadPublishedProof();
+            const bytes = (await publishedFiles)[name];
+            if (await api.hash(bytes) !== submission[name + "_digest"]) throw new Error("The published file does not match the submission hash.");
+            download(name.toUpperCase() + ".bend",bytes);
+            value("file-status","File verified against Devnet.");
+          } catch (error) {
+            publishedFiles = undefined;
+            value("file-status",error.message);
+          }
+        });
+      }
       page.querySelector("[data-live-reward]").textContent = showAmount(bounty.amount);
       field("steps").hidden = false;
       field("details").hidden = false;
       state.className = bountyStateClass(bounty.state);
       state.textContent = bounty.state;
+      if (showFiles && page.isConnected) field("files").focus();
     }).catch(() => { state.textContent = "Paid bounty details unavailable on Devnet"; });
   }
   function bountyAddress(value) {
@@ -155,13 +188,7 @@ window.lawbountyDevnetReady = (async () => {
     if (data?.format !== "lawbounty-bend-submission/v1" || data.network !== "devnet" || data.program !== api.id.toBase58()) {
       throw new Error("Choose a LawBounty Bend submission package for this devnet program.");
     }
-    const decode = (value) => {
-      if (typeof value !== "string" || value.length > Math.ceil(maxProofBytes / 3) * 4) throw new Error("Each Bend file must be at most 128 KiB.");
-      const bytes = Uint8Array.from(atob(value), (character) => character.charCodeAt(0));
-      if (!bytes.length || bytes.length > maxProofBytes) throw new Error("Each Bend file must contain between 1 byte and 128 KiB.");
-      return bytes;
-    };
-    return {bounty:bountyAddress(data.bounty), candidate:decode(data.candidate), proof:decode(data.proof)};
+    return {bounty:bountyAddress(data.bounty), candidate:decodeBendFile(data.candidate), proof:decodeBendFile(data.proof)};
   }
   const formMarkup = `
     <section class="page wrap devnet-page" aria-labelledby="devnet-title">
@@ -252,11 +279,11 @@ window.lawbountyDevnetReady = (async () => {
     </section>`;
 
   function render(main, walletSession, connect, initialAddress, query, report) {
+    const params = new URLSearchParams(query);
     if (report) {
-      renderPaidReport(main, report);
+      renderPaidReport(main, report, params.get("files") === "1");
       return;
     }
-    const params = new URLSearchParams(query);
     const demo = params.get("demo");
     const settlement = params.get("settle");
     main.innerHTML = formMarkup;
@@ -524,16 +551,12 @@ window.lawbountyDevnetReady = (async () => {
         button.addEventListener("click", () => run(async () => {
           if (!entry.value) { await open(form("open")); updateStep(); return; }
           user();
-          const response = await fetch("./demo-proof.json");
-          if (!response.ok) throw new Error("The bundled Bend example is unavailable.");
-          const bytes = (value) => Uint8Array.from(atob(value), (character) => character.charCodeAt(0));
-          const bundle = await response.json();
-          await submit(form("submit"), {candidate:bytes(bundle.candidate), proof:bytes(bundle.proof)});
+          await submit(form("submit"), await loadPublishedProof());
           button.disabled = true;
         }));
       }
     }
     if (initialAddress) run(showBounty);
   }
-  return {render, fillBountyRow};
+  return {render, readMarketBounty};
 })();
