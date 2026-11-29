@@ -1,0 +1,31 @@
+[package]
+name = "dispute_compute_probe"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "lib"]
+
+[features]
+measurement = []
+custom-heap = []
+custom-panic = []
+
+[dependencies]
+anchor-lang = "1.0.2"
+
+[dev-dependencies]
+litesvm = "0.10.0"
+solana-compute-budget-interface = "3.1.0"
+solana-keypair = "3.0.1"
+solana-message = "3.0.1"
+solana-signer = "3.0.0"
+solana-transaction = "3.0.2"
+
+[[test]]
+name = "dispute_compute"
+required-features = ["measurement"]
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("solana"))'] }
