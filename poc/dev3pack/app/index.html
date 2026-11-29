@@ -486,7 +486,7 @@ footer.foot b{color:var(--ink);font-weight:800;letter-spacing:-.02em}
   </div>
 </header>
 <div class="notice" role="note">
-  <div class="wrap"><span class="dot-off" aria-hidden="true"></span><span><b>Demo data. Not connected to Solana devnet.</b> <span class="hide-sm">Addresses, signatures and slots are invented.</span></span></div>
+  <div class="wrap"><span class="dot-off" aria-hidden="true"></span><span><b>Bounty transactions are simulated.</b> <span class="hide-sm">Connect a wallet to see its public address and devnet balance.</span></span></div>
 </div>
 
 <main id="main" tabindex="-1"></main>
@@ -508,7 +508,7 @@ footer.foot b{color:var(--ink);font-weight:800;letter-spacing:-.02em}
   </div>
   <div class="dlg-b" id="dlg-body"></div>
   <div class="dlg-f">
-    <p>This demo does not sign transactions. Nothing is sent.</p>
+    <p>No transaction is signed or sent.</p>
     <button type="button" class="btn btn-pink" data-close>Close</button>
   </div>
 </dialog>
@@ -1428,6 +1428,138 @@ function closeDialog() {
 dlg.addEventListener("close", () => { if (lastFocus && document.contains(lastFocus)) lastFocus.focus(); });
 dlg.addEventListener("click", (e) => { if (e.target === dlg || e.target.closest("[data-close]")) closeDialog(); });
 
+/* ---------- wallet ---------- */
+const walletButton = document.querySelector("[data-wallet]");
+const solanaWallets = new Set();
+const devnetRpc = "https://api.devnet.solana.com";
+let activeWallet = null, stopWalletEvents = null;
+let walletAddress = "", walletBalance = "", walletStatus = "";
+let walletBusy = false, balanceRequest = 0;
+
+const supportsSolana = (chains) => Array.isArray(chains) &&
+  chains.some((chain) => typeof chain === "string" && chain.startsWith("solana:"));
+const isSolanaAddress = (address) => typeof address === "string" &&
+  /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(address);
+
+function renderWalletDialog() {
+  walletButton.textContent = walletAddress ? "Wallet · " + short(walletAddress, 4, 4) : "Connect wallet";
+  if (!dlg.open || document.getElementById("dlg-eyebrow").textContent !== "Wallet") return;
+  let html = "";
+  if (walletAddress) {
+    html = '<h3>Connected account</h3><p><code style="overflow-wrap:anywhere">' + esc(walletAddress) + '</code></p>' +
+      '<h3>Solana devnet balance</h3><p data-wallet-balance>' + esc(walletBalance) + '</p>' +
+      '<button type="button" class="btn btn-line" data-wallet-disconnect' + (walletBusy ? " disabled" : "") + '>Disconnect</button>';
+  } else if (solanaWallets.size) {
+    html = '<p>Select a Solana wallet. Your wallet will ask to share your public address.</p>' +
+      [...solanaWallets].map((wallet, i) =>
+        '<button type="button" class="btn btn-line btn-block" data-wallet-option="' + i +
+        '"' + (walletBusy ? " disabled" : "") + '>' + esc(wallet.name) + '</button>').join("");
+  } else {
+    html = '<p>No Solana wallet was detected. Open an enabled Solana wallet extension in this browser, then reload the page.</p>';
+  }
+  document.getElementById("dlg-body").innerHTML = html +
+    '<p role="status" class="sub">' + esc(walletStatus) + '</p>' +
+    '<p class="state-note no">Bounties, proofs and payouts on this page still use demo data.</p>';
+}
+
+async function updateWalletAccount(accounts) {
+  const account = Array.isArray(accounts) && accounts.find(
+    (item) => supportsSolana(item?.chains) && isSolanaAddress(item?.address));
+  walletAddress = account ? account.address : "";
+  walletBalance = walletAddress ? "Loading balance…" : "";
+  const request = ++balanceRequest;
+  renderWalletDialog();
+  if (!walletAddress) return;
+  const address = walletAddress;
+  try {
+    const response = await fetch(devnetRpc, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "getBalance",
+        params: [address, { commitment: "confirmed" }] }),
+      signal: AbortSignal.timeout(7000)
+    });
+    if (!response.ok) throw new Error("Devnet balance unavailable");
+    const body = await response.json();
+    const lamports = body.result?.value;
+    if (!Number.isSafeInteger(lamports) || lamports < 0) throw new Error("Invalid balance");
+    if (request !== balanceRequest) return;
+    walletBalance = new Intl.NumberFormat("en-US", { maximumFractionDigits: 9 })
+      .format(lamports / 1_000_000_000) + " SOL";
+  } catch {
+    if (request !== balanceRequest) return;
+    walletBalance = "Balance unavailable. Disconnect and reconnect to try again.";
+  }
+  renderWalletDialog();
+}
+
+async function connectWallet(wallet) {
+  if (walletBusy || !wallet) return;
+  walletStatus = "Waiting for wallet approval…";
+  walletBusy = true;
+  renderWalletDialog();
+  try {
+    const result = await wallet.features["standard:connect"].connect();
+    const accounts = result?.accounts ?? wallet.accounts;
+    if (!Array.isArray(accounts) || !accounts.some(
+      (account) => supportsSolana(account?.chains) && isSolanaAddress(account?.address))) {
+      walletStatus = "The wallet did not share a Solana account.";
+      return;
+    }
+    const unsubscribe = wallet.features["standard:events"]?.on?.("change", (change) => {
+      if (activeWallet === wallet && Array.isArray(change.accounts)) updateWalletAccount(change.accounts);
+    });
+    if (typeof stopWalletEvents === "function") stopWalletEvents();
+    stopWalletEvents = unsubscribe;
+    activeWallet = wallet;
+    walletStatus = "";
+    updateWalletAccount(accounts);
+  } catch {
+    walletStatus = "Connection was canceled or the wallet is unavailable.";
+  } finally {
+    walletBusy = false;
+    renderWalletDialog();
+  }
+}
+
+async function disconnectWallet() {
+  if (walletBusy || !activeWallet) return;
+  const wallet = activeWallet;
+  activeWallet = null;
+  if (typeof stopWalletEvents === "function") stopWalletEvents();
+  stopWalletEvents = null;
+  walletBusy = true;
+  walletStatus = "";
+  updateWalletAccount([]);
+  try {
+    await wallet.features["standard:disconnect"]?.disconnect();
+  } catch {
+    walletStatus = "Disconnected here. The extension may still list this site.";
+  } finally {
+    walletBusy = false;
+    renderWalletDialog();
+  }
+}
+
+const walletRegistration = Object.freeze({
+  register(...wallets) {
+    const registered = wallets.filter((wallet) => typeof wallet?.name === "string" &&
+      supportsSolana(wallet.chains) && typeof wallet.features?.["standard:connect"]?.connect === "function" &&
+      !solanaWallets.has(wallet));
+    registered.forEach((wallet) => solanaWallets.add(wallet));
+    renderWalletDialog();
+    return () => {
+      registered.forEach((wallet) => solanaWallets.delete(wallet));
+      if (registered.includes(activeWallet)) disconnectWallet();
+      renderWalletDialog();
+    };
+  }
+});
+window.addEventListener("wallet-standard:register-wallet", (event) => {
+  if (typeof event.detail === "function") event.detail(walletRegistration);
+});
+window.dispatchEvent(new CustomEvent("wallet-standard:app-ready", { detail: walletRegistration }));
+
 /* ---------- router ---------- */
 let currentRoute = "";
 function route(force) {
@@ -1486,10 +1618,18 @@ document.addEventListener("click", (e) => {
     openDialog("<code>" + ix + "</code>", b ? "Transaction preview · #" + b.id : "Transaction preview", dialogContent(ix, b), act);
     return;
   }
+  const walletOption = e.target.closest("[data-wallet-option]");
+  if (walletOption) {
+    connectWallet([...solanaWallets][Number(walletOption.dataset.walletOption)]);
+    return;
+  }
+  if (e.target.closest("[data-wallet-disconnect]")) {
+    disconnectWallet();
+    return;
+  }
   if (e.target.closest("[data-wallet]")) {
-    openDialog("Connect wallet", "Wallet", "<p>This demo does not connect to a wallet. No wallet library is loaded and the page makes no network calls.</p>" +
-      "<h3>In a real client</h3><p>Connecting would let your wallet sign <code>open_bounty</code>, <code>submit_candidate</code>, <code>post_verdict</code>, <code>challenge_counterexample</code> and <code>finalize_and_pay</code>. Each one would show you the accounts and SOL involved before you approve it.</p>" +
-      '<p class="state-note no">Nothing is deployed yet. Use the “Viewing as” switch to see each role\'s action.</p>', e.target.closest("[data-wallet]"));
+    openDialog("Connect wallet", "Wallet", "", walletButton);
+    renderWalletDialog();
     return;
   }
   const seg = e.target.closest("[data-show]");
