@@ -9,10 +9,9 @@
 # total). The demo keys live next to the wallet, in the Docker volume, so a
 # second run reuses them; they never touch the repository.
 #
-# A second run fails at "setup" and "attest" because those accounts already
-# exist on chain. That is expected: the script keeps going and the checks at the
-# end still hold.
-set -uo pipefail
+# A rerun reuses the existing policy and attestations and tolerates a duplicate
+# round 2 approval. Other errors fail the run.
+set -euo pipefail
 
 export RPC_URL=${RPC_URL:-https://api.devnet.solana.com}
 PROGRAM_ID=$(grep -oP 'declare_id!\("\K[^"]+' /work/programs/harness_attest/src/lib.rs)
@@ -27,41 +26,62 @@ pk() { solana-keygen pubkey "$1"; }
 
 for pair in runner:0.03 reviewer:0.02 stranger:0.01; do
   n=${pair%%:*}
-  if [ "$(solana -u "$RPC_URL" balance "$(pk "$K/$n.json")" | cut -d' ' -f1)" = "0" ]; then
+  recipient=$(pk "$K/$n.json")
+  balance=$(solana -u "$RPC_URL" balance "$recipient")
+  if [ "${balance%% *}" = "0" ]; then
     solana -u "$RPC_URL" -k "$WALLET" transfer --allow-unfunded-recipient \
-      "$(pk "$K/$n.json")" "${pair##*:}" >/dev/null
+      "$recipient" "${pair##*:}" >/dev/null
   fi
 done
 
-rm -rf /tmp/client && cp -r /work/client /tmp/client && cd /tmp/client
+rm -rf /tmp/client && cp -r /work/client /tmp/client && cd /tmp/client || exit 1
 npm install --silent --no-audit --no-fund && npm run build --silent || exit 1
 
-export POLICY_AUTHORITY=$(pk "$WALLET")
+POLICY_AUTHORITY=$(pk "$WALLET")
+export POLICY_AUTHORITY
 EX=/tmp/client/examples
 AUTHOR=$(pk "$K/author.json")
+RUNNER=$(pk "$K/runner.json")
+REVIEWER=$(pk "$K/reviewer.json")
 fails=0
 run() { local key=$1; shift; KEYPAIR="$key" node dist/attest.js "$@"; }
-# must_pass / must_fail check the result of the step; "try" tolerates a rerun.
-must_pass() { "$@" || { echo "UNEXPECTED FAILURE: $*"; fails=$((fails + 1)); }; }
-must_fail() { if "$@"; then echo "UNEXPECTED SUCCESS: $*"; fails=$((fails + 1)); else echo "(rejected, as expected)"; fi; }
-try() { "$@" || echo "(already done in an earlier run)"; }
+# Match Anchor's error header or an exact client diagnostic.
+anchor_error='^(NOT APPROVED: )?AnchorError.*[.] Error Code:'
+account_exists='^[[:space:]]+"Program 11111111111111111111111111111111 failed: custom program error: 0x0",?$'
+check() {
+  local outcome=$1 expected=$2 output status=0
+  shift 2
+  output=$("$@" 2>&1) || status=$?
+  printf '%s\n' "$output"
+  [[ "$status" == 0 && "$outcome" != rejected ]] && return 0
+  if [[ "$status" == 1 && -n "$expected" ]] && grep -Eq -- "$expected" <<< "$output"; then
+    echo "($outcome, as expected)"
+    return 0
+  fi
+  echo "UNEXPECTED RESULT (exit $status): $*"
+  fails=$((fails + 1))
+}
 
 {
   echo "program=$PROGRAM_ID cluster=$RPC_URL date=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-  echo "authority=$POLICY_AUTHORITY runner=$(pk "$K/runner.json") reviewer=$(pk "$K/reviewer.json") author=$AUTHOR"
+  echo "authority=$POLICY_AUTHORITY runner=$RUNNER reviewer=$REVIEWER author=$AUTHOR"
   echo "== setup: the authority creates the policy"
-  try run "$WALLET" init-policy "$EX/round1/evidence.json" "$(pk "$K/runner.json")" "$(pk "$K/reviewer.json")"
+  check 'already done' "$account_exists" run "$WALLET" init-policy "$EX/round1/evidence.json" "$RUNNER" "$REVIEWER"
   echo "== scene 1: round 1 misses two gates, so it cannot be approved"
-  try run "$K/runner.json" attest "$EX/round1/evidence.json" "$AUTHOR"
-  must_fail run "$K/reviewer.json" approve "$EX/round1/evidence.json"
-  must_fail run "$K/stranger.json" verify "$EX/round1/evidence.json"
+  check 'already done' "$account_exists" run "$K/runner.json" attest "$EX/round1/evidence.json" "$AUTHOR"
+  check rejected "$anchor_error PolicyNotMet[.] Error Number: 6004[.]" run "$K/reviewer.json" approve "$EX/round1/evidence.json"
+  check rejected "$anchor_error NotApproved[.] Error Number: 6007[.]" run "$K/stranger.json" verify "$EX/round1/evidence.json"
   echo "== scene 2: round 2 passes the five gates; the reviewer approves it"
-  try run "$K/runner.json" attest "$EX/round2/evidence.json" "$AUTHOR"
-  try run "$K/reviewer.json" approve "$EX/round2/evidence.json"
-  must_pass run "$K/stranger.json" verify "$EX/round2/evidence.json"
+  check 'already done' "$account_exists" run "$K/runner.json" attest "$EX/round2/evidence.json" "$AUTHOR"
+  check 'already done' "$anchor_error AlreadyApproved[.] Error Number: 6005[.]" run "$K/reviewer.json" approve "$EX/round2/evidence.json"
+  check passed '' run "$K/stranger.json" verify "$EX/round2/evidence.json"
   echo "== scene 3: a tampered candidate has no attestation"
-  must_fail run "$K/stranger.json" verify "$EX/tampered/evidence.json"
+  check rejected '^NOT APPROVED: no attestation for this digest under this policy$' run "$K/stranger.json" verify "$EX/tampered/evidence.json"
   echo "== unauthorised: a stranger cannot attest"
-  must_fail run "$K/stranger.json" attest "$EX/tampered/evidence.json" "$AUTHOR"
-  if [ "$fails" -eq 0 ]; then echo "DEVNET RUN OK"; else echo "DEVNET RUN FAILED: $fails unexpected results"; fi
+  check rejected "$anchor_error UnauthorizedRunner[.] Error Number: 6002[.]" run "$K/stranger.json" attest "$EX/tampered/evidence.json" "$AUTHOR"
+  if [ "$fails" -ne 0 ]; then
+    echo "DEVNET RUN FAILED: $fails unexpected results"
+    exit 1
+  fi
+  echo "DEVNET RUN OK"
 } 2>&1 | tee "$OUT"
