@@ -33,7 +33,8 @@ tick which rules to lock. The choice does not change any account shown.
 Enable a Solana Wallet Standard extension in the same browser. Choose
 **Connect wallet**, select the extension and approve sharing the account.
 The dialog shows the public address and queries its balance at
-`https://api.devnet.solana.com`. Reloading clears the app's connection state.
+`https://api.devnet.solana.com`. Reopen the dialog or use **Refresh balance**
+after an airdrop. Reloading clears the app's connection state.
 
 The page requests no transaction signatures. The Bend two-verifier transaction
 flow depends on the separately deployed devnet escrow and its IDL.

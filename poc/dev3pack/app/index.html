@@ -1447,7 +1447,8 @@ function renderWalletDialog() {
   let html = "";
   if (walletAddress) {
     html = '<h3>Connected account</h3><p><code style="overflow-wrap:anywhere">' + esc(walletAddress) + '</code></p>' +
-      '<h3>Solana devnet balance</h3><p data-wallet-balance>' + esc(walletBalance) + '</p>' +
+      '<h3>Solana devnet balance</h3><p data-wallet-balance aria-live="polite">' + esc(walletBalance) + '</p>' +
+      '<button type="button" class="btn btn-line" data-wallet-refresh' + (walletBusy ? " disabled" : "") + '>Refresh balance</button> ' +
       '<button type="button" class="btn btn-line" data-wallet-disconnect' + (walletBusy ? " disabled" : "") + '>Disconnect</button>';
   } else if (solanaWallets.size) {
     html = '<p>Select a Solana wallet. Your wallet will ask to share your public address.</p>' +
@@ -1462,12 +1463,16 @@ function renderWalletDialog() {
     '<p class="state-note no">Bounties, proofs and payouts on this page still use demo data.</p>';
 }
 
-async function updateWalletAccount(accounts) {
+function updateWalletAccount(accounts) {
   const account = Array.isArray(accounts) && accounts.find(
     (item) => supportsSolana(item?.chains) && isSolanaAddress(item?.address));
   walletAddress = account ? account.address : "";
-  walletBalance = walletAddress ? "Loading balance…" : "";
+  refreshWalletBalance();
+}
+
+async function refreshWalletBalance() {
   const request = ++balanceRequest;
+  walletBalance = walletAddress ? "Loading balance…" : "";
   renderWalletDialog();
   if (!walletAddress) return;
   const address = walletAddress;
@@ -1488,7 +1493,7 @@ async function updateWalletAccount(accounts) {
       .format(lamports / 1_000_000_000) + " SOL";
   } catch {
     if (request !== balanceRequest) return;
-    walletBalance = "Balance unavailable. Disconnect and reconnect to try again.";
+    walletBalance = "Balance unavailable. Try refreshing.";
   }
   renderWalletDialog();
 }
@@ -1627,9 +1632,14 @@ document.addEventListener("click", (e) => {
     disconnectWallet();
     return;
   }
+  if (e.target.closest("[data-wallet-refresh]")) {
+    refreshWalletBalance();
+    return;
+  }
   if (e.target.closest("[data-wallet]")) {
     openDialog("Connect wallet", "Wallet", "", walletButton);
-    renderWalletDialog();
+    if (walletAddress) refreshWalletBalance();
+    else renderWalletDialog();
     return;
   }
   const seg = e.target.closest("[data-show]");
