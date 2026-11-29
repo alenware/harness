@@ -20,7 +20,7 @@ Then open <http://127.0.0.1:8770>.
 
 | Route | Shows |
 |---|---|
-| `#/bounties` | Bounty list with tags derived from each bounty, filters kept in the URL |
+| `#/bounties` | The featured live Devnet bounty, plus prototype bounties with tags and filters kept in the URL |
 | `#/bounty/<id>` | Rules, candidates, escrow steps and the activity log of one bounty |
 | `#/disputes` | Counterexamples, upheld and rejected |
 | `#/leaderboard/challengers`, `#/leaderboard/runners` | Rankings |

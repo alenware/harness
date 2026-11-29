@@ -120,6 +120,8 @@ h1:focus{outline:none}
 
 /* stats */
 .stats{display:grid;grid-template-columns:repeat(4,1fr);gap:0;margin-bottom:16px}
+.prototype-bounties{margin-top:20px}
+.prototype-bounties > h2{font-size:15px;margin-bottom:10px}
 .stat{padding:14px 18px;border-right:1px solid var(--line)}
 .stat:last-child{border-right:0}
 .stat dt{font-size:12px;color:var(--muted);font-weight:500}
@@ -503,7 +505,7 @@ footer.foot b{color:var(--ink);font-weight:800;letter-spacing:-.02em}
 </header>
 <div class="notice" role="note">
   <div class="wrap"><span class="dot-off" aria-hidden="true"></span>
-    <span data-demo-only><b>Bounty transactions are simulated.</b> <span class="hide-sm">Connect a wallet to see its public address and devnet balance.</span></span>
+    <span data-demo-only><b>Prototype transactions are simulated.</b> <span class="hide-sm">Connect a wallet to see its public address and devnet balance.</span></span>
     <span data-devnet-only><b>Solana Devnet.</b> <span class="hide-sm">Wallet approval is required for transactions.</span></span>
   </div>
 </div>
@@ -936,13 +938,22 @@ function tagsHtml(b, baseFilters = {}, collapse = false) {
 }
 
 function viewBounties() {
+  const featured = '8ixvt7jwNDBUC6Er6Af45r7NHd3DzyozcPcaeySNfa9z';
+  const featuredLink = '#/devnet/' + featured;
   const locked = BOUNTIES.filter((b) => b.state !== "paid").reduce((s, b) => s + b.reward, 0);
   const bonds = BOUNTIES.filter((b) => b.state === "window").reduce((s, b) => s + b.bond, 0);
   const paid = BOUNTIES.filter((b) => b.state === "paid").reduce((s, b) => s + b.reward, 0);
   const upheld = DISPUTES.filter((d) => d.e.upheld).length;
   return '<div class="page wrap market">' +
-    '<div class="page-head"><div><h1 tabindex="-1">Bounties</h1><p>Each bounty locks its reward and the digests of its rules. An author is paid only after a bonded verdict survives the dispute window.</p></div>' +
-    '<button type="button" class="btn btn-pink" data-action="open_bounty">Open a bounty</button></div>' +
+    '<div class="page-head"><div><h1 tabindex="-1">Bounties</h1><p>Browse the live Devnet bounty and the marketplace prototypes.</p></div>' +
+    '<button type="button" class="btn btn-pink" data-action="open_bounty">Preview opening a bounty</button></div>' +
+    '<section class="card" aria-labelledby="featured-bounty-title"><div class="card-h"><h2 id="featured-bounty-title">Devnet bounty</h2></div>' +
+      '<table class="tbl stack"><thead><tr><th scope="col">Bounty</th><th scope="col">Status</th><th scope="col" class="num">Reward</th><th scope="col"><span class="sr">Action</span></th></tr></thead>' +
+      '<tbody><tr data-featured-bounty="' + featured + '"><td class="first" data-label="Bounty"><a class="b-title" href="' + featuredLink + '">Verify a speed limiter in Bend</a></td>' +
+      '<td data-label="Status"><span class="sub" role="status" data-featured-state>Reading Devnet…</span></td>' +
+      '<td class="num" data-label="Reward"><span class="sol" data-featured-amount>—</span></td>' +
+      '<td class="cta"><a class="btn btn-line btn-sm" href="' + featuredLink + '">View bounty</a></td></tr></tbody></table></section>' +
+    '<section class="prototype-bounties" aria-labelledby="prototype-bounties-title"><h2 id="prototype-bounties-title">Prototype bounties</h2>' +
     '<dl class="card stats">' +
       '<div class="stat"><dt>Locked in escrow</dt><dd>' + sol(locked) + "</dd></div>" +
       '<div class="stat"><dt>Bonds at stake</dt><dd>' + sol(bonds) + "</dd></div>" +
@@ -963,7 +974,7 @@ function viewBounties() {
         '" aria-label="Sort by ' + sortLabel.toLowerCase() + '" title="Sort by ' + sortLabel.toLowerCase() + '">' + label + "</button></th>").join("") +
       '<th scope="col"><span class="sr">Action</span></th></tr></thead>' +
       '<tbody id="rows"></tbody></table>' +
-    "</section></div>";
+    "</section></section></div>";
 }
 function syncFilterControls(source) {
   document.querySelectorAll("#filters [name]").forEach((el) => {
@@ -1652,6 +1663,10 @@ function route(force) {
   if (nav === "bounties" && page !== "bounty") {
     syncFilterControls();
     renderRows();
+    const row = main.querySelector("[data-featured-bounty]");
+    window.lawbountyDevnetReady.then(({fillBountyRow}) => fillBountyRow(row)).catch(() => {
+      row.querySelector("[data-featured-state]").textContent = "Devnet status unavailable";
+    });
   }
   if (currentRoute && key !== currentRoute) {
     window.scrollTo(0, 0);

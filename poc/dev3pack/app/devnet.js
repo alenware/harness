@@ -32,6 +32,19 @@ window.lawbountyDevnetReady = (async () => {
     if (!data) throw new Error(type + " is not confirmed on devnet.");
     return api.readAccount(type, data);
   };
+  const bountyStateClass = (state) => "pill p-" + ({Open:"blue", Verified:"teal", Paid:"green", Refunded:"grey"})[state];
+
+  async function fillBountyRow(row) {
+    const state = row.querySelector("[data-featured-state]");
+    try {
+      const bounty = await get(row.dataset.featuredBounty, "Bounty");
+      state.className = bountyStateClass(bounty.state);
+      state.textContent = bounty.state;
+      row.querySelector("[data-featured-amount]").textContent = showAmount(bounty.amount) + " SOL";
+    } catch {
+      state.textContent = "Devnet status unavailable";
+    }
+  }
   function bountyAddress(value) {
     const input = value.trim();
     if (!input.startsWith("http")) return api.key(input).toBase58();
@@ -164,8 +177,7 @@ window.lawbountyDevnetReady = (async () => {
     async function showBounty(account = address()) {
       const bounty = await get(account, "Bounty");
       const state = find("[data-live-state]");
-      const colors = {Open:"blue", Verified:"teal", Paid:"green", Refunded:"grey"};
-      state.className = "pill p-" + colors[bounty.state];
+      state.className = bountyStateClass(bounty.state);
       state.textContent = bounty.state;
       find("[data-live-reward]").textContent = showAmount(bounty.amount);
       find("[data-live-deadline]").textContent = String(bounty.deadline_slot);
@@ -422,5 +434,5 @@ window.lawbountyDevnetReady = (async () => {
     }
     if (initialAddress) run(showBounty);
   }
-  return {render};
+  return {render, fillBountyRow};
 })();
