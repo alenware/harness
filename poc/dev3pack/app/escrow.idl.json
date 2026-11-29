@@ -1,0 +1,525 @@
+{
+  "address": "3FQMnB4LHxqPQPd53bpsUQo8gNgdZ9Ea8NjJ4CTA56cQ",
+  "metadata": {
+    "name": "speed_limiter_escrow",
+    "version": "0.1.0",
+    "spec": "0.1.0"
+  },
+  "instructions": [
+    {
+      "name": "finalize_and_pay",
+      "discriminator": [
+        121,
+        174,
+        250,
+        172,
+        12,
+        213,
+        168,
+        209
+      ],
+      "accounts": [
+        {
+          "name": "bounty",
+          "writable": true,
+          "relations": [
+            "submission"
+          ]
+        },
+        {
+          "name": "submission"
+        },
+        {
+          "name": "author",
+          "writable": true,
+          "relations": [
+            "submission"
+          ]
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "open",
+      "discriminator": [
+        228,
+        220,
+        155,
+        71,
+        199,
+        189,
+        60,
+        45
+      ],
+      "accounts": [
+        {
+          "name": "funder",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "bounty",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  98,
+                  111,
+                  117,
+                  110,
+                  116,
+                  121
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "funder"
+              },
+              {
+                "kind": "arg",
+                "path": "bounty_id"
+              }
+            ]
+          }
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "bounty_id",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        },
+        {
+          "name": "policy_digest",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        },
+        {
+          "name": "law_digest",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        },
+        {
+          "name": "checker_digest",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        },
+        {
+          "name": "verifiers",
+          "type": {
+            "array": [
+              "pubkey",
+              2
+            ]
+          }
+        },
+        {
+          "name": "threshold",
+          "type": "u8"
+        },
+        {
+          "name": "deadline_slot",
+          "type": "u64"
+        },
+        {
+          "name": "amount",
+          "type": "u64"
+        }
+      ]
+    },
+    {
+      "name": "record_verification",
+      "discriminator": [
+        179,
+        127,
+        50,
+        99,
+        1,
+        78,
+        32,
+        190
+      ],
+      "accounts": [
+        {
+          "name": "bounty",
+          "writable": true,
+          "relations": [
+            "submission"
+          ]
+        },
+        {
+          "name": "submission",
+          "writable": true
+        },
+        {
+          "name": "instructions",
+          "address": "Sysvar1nstructions1111111111111111111111111"
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "refund",
+      "discriminator": [
+        2,
+        96,
+        183,
+        251,
+        63,
+        208,
+        46,
+        46
+      ],
+      "accounts": [
+        {
+          "name": "bounty",
+          "writable": true
+        },
+        {
+          "name": "funder",
+          "writable": true,
+          "signer": true,
+          "relations": [
+            "bounty"
+          ]
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "submit",
+      "discriminator": [
+        88,
+        166,
+        102,
+        181,
+        162,
+        127,
+        170,
+        48
+      ],
+      "accounts": [
+        {
+          "name": "author",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "bounty"
+        },
+        {
+          "name": "submission",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  117,
+                  98,
+                  109,
+                  105,
+                  115,
+                  115,
+                  105,
+                  111,
+                  110
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "bounty"
+              },
+              {
+                "kind": "account",
+                "path": "author"
+              },
+              {
+                "kind": "arg",
+                "path": "candidate_digest"
+              },
+              {
+                "kind": "arg",
+                "path": "proof_digest"
+              }
+            ]
+          }
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "candidate_digest",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        },
+        {
+          "name": "proof_digest",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "accounts": [
+    {
+      "name": "Bounty",
+      "discriminator": [
+        237,
+        16,
+        105,
+        198,
+        19,
+        69,
+        242,
+        234
+      ]
+    },
+    {
+      "name": "Submission",
+      "discriminator": [
+        58,
+        194,
+        159,
+        158,
+        75,
+        102,
+        178,
+        197
+      ]
+    }
+  ],
+  "types": [
+    {
+      "name": "Bounty",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "bounty_id",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "funder",
+            "type": "pubkey"
+          },
+          {
+            "name": "verifiers",
+            "type": {
+              "array": [
+                "pubkey",
+                2
+              ]
+            }
+          },
+          {
+            "name": "threshold",
+            "type": "u8"
+          },
+          {
+            "name": "policy_digest",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "law_digest",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "checker_digest",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "deadline_slot",
+            "type": "u64"
+          },
+          {
+            "name": "amount",
+            "type": "u64"
+          },
+          {
+            "name": "state",
+            "type": {
+              "defined": {
+                "name": "BountyState"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "BountyState",
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "Open"
+          },
+          {
+            "name": "Verified"
+          },
+          {
+            "name": "Paid"
+          },
+          {
+            "name": "Refunded"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Submission",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "bounty",
+            "type": "pubkey"
+          },
+          {
+            "name": "author",
+            "type": "pubkey"
+          },
+          {
+            "name": "candidate_digest",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "proof_digest",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "verified",
+            "type": "bool"
+          }
+        ]
+      }
+    }
+  ],
+  "errors": [
+    {
+      "code": 6000,
+      "name": "EmptyBounty",
+      "msg": "The bounty amount must be positive"
+    },
+    {
+      "code": 6001,
+      "name": "WrongVerifier",
+      "msg": "An Ed25519 key is outside the bounty's verifier policy"
+    },
+    {
+      "code": 6002,
+      "name": "ReceiptMismatch",
+      "msg": "The receipt does not bind this exact bounty, author, candidate, proof and policy"
+    },
+    {
+      "code": 6003,
+      "name": "MissingVerification",
+      "msg": "The submission has no accepted proof"
+    },
+    {
+      "code": 6004,
+      "name": "AlreadyPaid",
+      "msg": "The bounty has already paid"
+    },
+    {
+      "code": 6005,
+      "name": "MissingEd25519Instruction",
+      "msg": "The preceding instruction must verify the receipt with Solana Ed25519"
+    },
+    {
+      "code": 6006,
+      "name": "InvalidEd25519Instruction",
+      "msg": "The Ed25519 instruction must verify two signatures over the same receipt"
+    },
+    {
+      "code": 6007,
+      "name": "BountyClosed",
+      "msg": "The bounty is no longer accepting submissions"
+    },
+    {
+      "code": 6008,
+      "name": "BountyExpired",
+      "msg": "The bounty deadline has passed"
+    },
+    {
+      "code": 6009,
+      "name": "RefundTooEarly",
+      "msg": "The bounty deadline has not been reached"
+    },
+    {
+      "code": 6010,
+      "name": "InvalidVerifierPolicy",
+      "msg": "The bounty requires two distinct verifier keys and a threshold of two"
+    },
+    {
+      "code": 6011,
+      "name": "DuplicateVerifier",
+      "msg": "A verifier key can only be counted once"
+    }
+  ]
+}
