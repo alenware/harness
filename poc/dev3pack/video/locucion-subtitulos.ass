@@ -1,0 +1,43 @@
+[Script Info]
+ScriptType: v4.00+
+PlayResX: 1920
+PlayResY: 1080
+WrapStyle: 0
+ScaledBorderAndShadow: yes
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Voice,Bahnschrift,32,&H00F7FAFB,&H00F7FAFB,&H00000000,&HB0000000,0,0,0,0,100,100,0,0,3,10,0,2,160,160,18,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.00,0:00:04.85,Voice,,0,0,0,,{\fad(150,150)}AI agents now write more code than anyone can review.
+Dialogue: 0,0:00:05.00,0:00:09.85,Voice,,0,0,0,,{\fad(150,150)}Companies ship it anyway: into payments, infrastructure, even robots.
+Dialogue: 0,0:00:10.00,0:00:15.35,Voice,,0,0,0,,{\fad(150,150)}And when it breaks, there's no clear record of who checked it, or how.
+Dialogue: 0,0:00:15.50,0:00:20.85,Voice,,0,0,0,,{\fad(150,150)}Today you pay for code on someone's word: whoever ran the tests says it passed.
+Dialogue: 0,0:00:21.00,0:00:26.85,Voice,,0,0,0,,{\fad(150,150)}LawBounties changes that. Buyers freeze laws, authors prove their code obeys them, and Solana pays.
+Dialogue: 0,0:00:27.00,0:00:31.35,Voice,,0,0,0,,{\fad(150,150)}The buyer doesn't write tests. They freeze laws.
+Dialogue: 0,0:00:31.50,0:00:38.85,Voice,,0,0,0,,{\fad(150,150)}Eleven of them, written in Bend: the speed limit, the step per tick, never moving away from the target.
+Dialogue: 0,0:00:39.00,0:00:45.85,Voice,,0,0,0,,{\fad(150,150)}Their fingerprint goes into the bounty. The reward: two SOL.
+Dialogue: 0,0:00:46.00,0:00:50.35,Voice,,0,0,0,,{\fad(150,150)}An AI agent writes the code under Harness, our test harness:
+Dialogue: 0,0:00:50.50,0:00:56.85,Voice,,0,0,0,,{\fad(150,150)}protected files, hidden tests, strict types, Hypothesis properties and fuzzing.
+Dialogue: 0,0:00:57.00,0:01:05.85,Voice,,0,0,0,,{\fad(150,150)}Hypothesis finds the bug: zero, minus two. The agent fixes it, and all five gates pass.
+Dialogue: 0,0:01:06.00,0:01:10.35,Voice,,0,0,0,,{\fad(150,150)}Opening the bounty locks two SOL in a Solana escrow,
+Dialogue: 0,0:01:10.50,0:01:14.85,Voice,,0,0,0,,{\fad(150,150)}bound to the laws, the checker and the verifier's key.
+Dialogue: 0,0:01:15.00,0:01:19.85,Voice,,0,0,0,,{\fad(150,150)}Nobody can change them. Not even the buyer.
+Dialogue: 0,0:01:20.00,0:01:26.85,Voice,,0,0,0,,{\fad(150,150)}Tests find bugs. They can't prove there are none. So the author delivers a proof:
+Dialogue: 0,0:01:27.00,0:01:31.85,Voice,,0,0,0,,{\fad(150,150)}one proof per law, checked by BendTT, Bend's proof kernel.
+Dialogue: 0,0:01:32.00,0:01:35.85,Voice,,0,0,0,,{\fad(150,150)}Eleven laws. All proofs check.
+Dialogue: 0,0:01:36.00,0:01:41.85,Voice,,0,0,0,,{\fad(150,150)}The author signs the delivery with their own key.
+Dialogue: 0,0:01:42.00,0:01:45.35,Voice,,0,0,0,,{\fad(150,150)}Bad code can't get through.
+Dialogue: 0,0:01:45.50,0:01:53.35,Voice,,0,0,0,,{\fad(150,150)}The planted candidate fails: at zero, minus two, it answers plus one. There is no proof for it.
+Dialogue: 0,0:01:53.50,0:01:59.85,Voice,,0,0,0,,{\fad(150,150)}Swapped limits fail. So does a proof that leaves one law open.
+Dialogue: 0,0:02:00.00,0:02:06.35,Voice,,0,0,0,,{\fad(150,150)}A verifier replays the exact files, and only then signs a receipt:
+Dialogue: 0,0:02:06.50,0:02:15.85,Voice,,0,0,0,,{\fad(150,150)}320 bytes naming the bounty, the author, the laws and the proof.
+Dialogue: 0,0:02:16.00,0:02:21.85,Voice,,0,0,0,,{\fad(150,150)}On Solana, the escrow checks that signature with the native Ed25519 program.
+Dialogue: 0,0:02:22.00,0:02:28.35,Voice,,0,0,0,,{\fad(150,150)}It rejects other code, another author, another proof and a forged signature.
+Dialogue: 0,0:02:28.50,0:02:32.35,Voice,,0,0,0,,{\fad(150,150)}Anyone can relay the right receipt,
+Dialogue: 0,0:02:32.50,0:02:38.85,Voice,,0,0,0,,{\fad(150,150)}and the author is paid two SOL. Exactly once.
+Dialogue: 0,0:02:39.00,0:02:43.85,Voice,,0,0,0,,{\fad(150,150)}Tests find the bugs. Proofs release the payment.
+Dialogue: 0,0:02:44.00,0:02:49.85,Voice,,0,0,0,,{\fad(150,150)}Frozen laws. Proven code. Paid on Solana.
+Dialogue: 0,0:02:50.00,0:02:53.85,Voice,,0,0,0,,{\fad(150,150)}LawBounties: pay for code that proves it obeys.
