@@ -69,11 +69,33 @@ HARNESS_OPENCODE_MODEL=openrouter/deepseek/deepseek-v4.1-flash-1017 \
 ```
 
 Optional `--option` flags supported by `--backend opencode`:
-- `executable=<path>`: path to the `opencode` binary (default: `opencode`).
+- `executable=<path>`: path or name of the `opencode` binary (overrides
+  `HARNESS_OPENCODE_EXECUTABLE`; default: `opencode`).
 - `model=<provider/model>`: overrides `HARNESS_OPENCODE_MODEL`.
 - `agent=<name>`: agent name (default: `builder`).
 - `template_dir=<path>`: override the `opencode/` template directory.
 - `export_timeout_s=<seconds>`: timeout for `opencode session export` (default: `30`).
+
+### Windows
+
+npm installs `opencode` on Windows as `opencode.cmd` and `opencode.ps1` shims in
+`%APPDATA%\npm`, while `CreateProcess` only resolves `.exe` binaries for a bare
+command name. Before launching on Windows:
+
+- If the configured executable is a bare name (no path separator), the backend calls
+  `shutil.which`:
+  - If it resolves to an `.exe`, that binary is launched directly.
+  - If it resolves to a `.cmd`, `.bat`, or `.ps1` shim, the backend looks for the
+    sibling native binary at `<shim dir>/node_modules/@opencode/cli/bin/<name>.exe`
+    and launches that instead.
+- `.cmd`, `.bat`, and `.ps1` shims are **never** launched directly because `cmd.exe`
+  re-parses arguments containing newlines, quotes, and `%` characters. If no native
+  `.exe` is found next to the shim, the turn fails cleanly with an error naming the
+  shim and instructing you to pass `--option executable=<path to opencode.exe>` or
+  set `HARNESS_OPENCODE_EXECUTABLE`.
+- You can set `HARNESS_OPENCODE_EXECUTABLE` in the environment to point at
+  `opencode.exe` permanently; `--option executable=...` takes precedence over it.
+- On POSIX, executable lookup is left unchanged.
 
 ## Using the template interactively by hand
 

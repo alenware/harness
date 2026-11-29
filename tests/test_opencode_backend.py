@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -20,11 +21,13 @@ from harness.backends.opencode import (
     SESSION_EXPORT_FILENAME,
     TRAJECTORY_FILENAME,
     WARNINGS_FILENAME,
+    ExecutableResolutionError,
     OpencodeBackend,
     TemplateCollisionError,
     create,
     kill_process_tree,
     render_opencode_template,
+    resolve_executable,
 )
 from harness.contracts import Backend, Budget, Outcome, StopReason, Task
 from harness.runners.local import LocalRunner
@@ -1318,3 +1321,290 @@ def test_decreasing_session_export_totals_warn_and_keep_higher_recorded_totals(
     assert turn3.usage.input_tokens == 30
     assert turn3.usage.output_tokens == 10
     assert turn3.usage.cost_usd == pytest.approx(0.05)
+
+
+def test_executable_env_var_and_option_precedence(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("HARNESS_OPENCODE_EXECUTABLE", raising=False)
+    default_backend = create()
+    assert default_backend.executable == ("opencode",)
+
+    monkeypatch.setenv("HARNESS_OPENCODE_EXECUTABLE", "   ")
+    blank_env_backend = create()
+    assert blank_env_backend.executable == ("opencode",)
+
+    env_exe = r"C:\Users\tester\AppData\Roaming\npm\node_modules\@opencode\cli\bin\opencode.exe"
+    monkeypatch.setenv("HARNESS_OPENCODE_EXECUTABLE", env_exe)
+    env_backend = load_backend("opencode")
+    assert isinstance(env_backend, OpencodeBackend)
+    assert env_backend.executable == (env_exe,)
+
+    override_backend = load_backend("opencode", executable=r"D:\tools\opencode.exe")
+    assert isinstance(override_backend, OpencodeBackend)
+    assert override_backend.executable == (r"D:\tools\opencode.exe",)
+
+    bare_override = create(executable="opencode")
+    assert bare_override.executable == ("opencode",)
+
+
+@pytest.mark.parametrize(
+    "shim_name", ["opencode.cmd", "opencode.bat", "opencode.ps1", "OPENCODE.CMD"]
+)
+def test_windows_resolves_npm_shim_to_native_exe(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    shim_name: str,
+) -> None:
+    npm_dir = tmp_path / "npm"
+    shim_path = npm_dir / shim_name
+    native_exe = npm_dir / "node_modules" / "@opencode" / "cli" / "bin" / "opencode.exe"
+    native_exe.parent.mkdir(parents=True)
+    shim_path.write_text("@echo off\r\n", encoding="utf-8")
+    native_exe.write_bytes(b"stub-exe")
+
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(
+        shutil, "which", lambda name: str(shim_path) if name == "opencode" else None
+    )
+
+    assert resolve_executable("opencode") == str(native_exe)
+
+
+def test_windows_backend_launches_resolved_native_exe_for_run_and_export(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    task = load_task(SAMPLE_TASK_DIR)
+    ws = tmp_path / "ws"
+    out_dir = tmp_path / "out"
+    create_workspace(task, ws)
+
+    npm_dir = tmp_path / "npm"
+    shim_path = npm_dir / "opencode.cmd"
+    native_exe = npm_dir / "node_modules" / "@opencode" / "cli" / "bin" / "opencode.exe"
+    native_exe.parent.mkdir(parents=True)
+    shim_path.write_text("@echo off\r\n", encoding="utf-8")
+    native_exe.write_bytes(b"stub-exe")
+
+    run_bytes = (OPENCODE_FIXTURES / "run.jsonl").read_bytes()
+    export_bytes = (OPENCODE_FIXTURES / "session_export.json").read_bytes()
+    spawned_argvs: list[list[str]] = []
+
+    class FakePopen:
+        pid = 3333
+        returncode = 0
+
+        def __init__(self, stdout_data: bytes) -> None:
+            self._stdout_data = stdout_data
+            self.stdout = io.BytesIO(stdout_data)
+            self.stderr = io.BytesIO(b"")
+
+        def wait(self, timeout: float | None = None) -> int:
+            return 0
+
+        def poll(self) -> int | None:
+            return 0
+
+        def communicate(self, timeout: float | None = None) -> tuple[bytes, bytes]:
+            return self._stdout_data, b""
+
+    def fake_spawn(argv: list[str], *, cwd: Path) -> Any:
+        spawned_argvs.append(list(argv))
+        if argv[1] == "run":
+            return FakePopen(run_bytes)
+        return FakePopen(export_bytes)
+
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(
+        shutil, "which", lambda name: str(shim_path) if name == "opencode" else None
+    )
+    monkeypatch.setattr(opencode_mod, "_spawn_process", fake_spawn)
+    monkeypatch.delenv("HARNESS_OPENCODE_EXECUTABLE", raising=False)
+
+    backend = create(model="prov/mod")
+    turn = backend.start(task, ws, Budget(max_steps=10, max_seconds=10.0), out_dir)
+
+    assert turn.stop_reason is StopReason.DONE
+    assert len(spawned_argvs) == 2
+    assert spawned_argvs[0][0] == str(native_exe)
+    assert spawned_argvs[0][1] == "run"
+    assert spawned_argvs[1][0] == str(native_exe)
+    assert spawned_argvs[1][1] == "session"
+
+
+def test_windows_uses_direct_exe_from_which(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    exe_path = tmp_path / "bin" / "opencode.exe"
+    exe_path.parent.mkdir(parents=True)
+    exe_path.write_bytes(b"stub-exe")
+
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(shutil, "which", lambda name: str(exe_path) if name == "opencode" else None)
+
+    assert resolve_executable("opencode") == str(exe_path)
+
+    def fail_which(_name: str) -> str | None:
+        raise AssertionError("shutil.which should not be called for an explicit path")
+
+    monkeypatch.setattr(shutil, "which", fail_which)
+    assert resolve_executable(str(exe_path)) == str(exe_path)
+
+
+def test_windows_shim_without_native_exe_fails_cleanly_and_never_spawns(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    task = load_task(SAMPLE_TASK_DIR)
+    ws = tmp_path / "ws"
+    out_dir = tmp_path / "out"
+    create_workspace(task, ws)
+
+    npm_dir = tmp_path / "npm"
+    npm_dir.mkdir(parents=True)
+    shim_path = npm_dir / "opencode.cmd"
+    shim_path.write_text("@echo off\r\n", encoding="utf-8")
+
+    def fail_spawn(*_args: Any, **_kwargs: Any) -> Any:
+        raise AssertionError("_spawn_process must never be called for a Windows shim")
+
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(
+        shutil, "which", lambda name: str(shim_path) if name == "opencode" else None
+    )
+    monkeypatch.setattr(opencode_mod, "_spawn_process", fail_spawn)
+
+    with pytest.raises(ExecutableResolutionError) as exc_info:
+        resolve_executable("opencode")
+    assert str(shim_path) in str(exc_info.value)
+    assert "--option executable=<path to opencode.exe>" in str(exc_info.value)
+
+    # Passing the shim path explicitly must also refuse to launch it.
+    with pytest.raises(ExecutableResolutionError) as explicit_exc:
+        resolve_executable(str(shim_path))
+    assert str(shim_path) in str(explicit_exc.value)
+    assert "--option executable=<path to opencode.exe>" in str(explicit_exc.value)
+
+    backend = create(executable="opencode", model="prov/mod")
+    turn = backend.start(task, ws, Budget(max_steps=10, max_seconds=10.0), out_dir)
+    assert turn.stop_reason is StopReason.ERROR
+    assert str(shim_path) in turn.error
+    assert "--option executable=<path to opencode.exe>" in turn.error
+
+
+def test_posix_executable_resolution_is_unchanged(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fail_which(_name: str) -> str | None:
+        raise AssertionError("shutil.which should not be called on POSIX")
+
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(shutil, "which", fail_which)
+
+    assert resolve_executable("opencode") == "opencode"
+    assert resolve_executable(str(tmp_path / "opencode.cmd")) == str(tmp_path / "opencode.cmd")
+
+
+def test_windows_named_shim_outside_pathext_still_maps_to_native_exe(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # shutil.which ignores extensions missing from PATHEXT; the shim must not be launched.
+    npm_dir = tmp_path / "npm"
+    native_exe = npm_dir / "node_modules" / "@opencode" / "cli" / "bin" / "opencode.exe"
+    native_exe.parent.mkdir(parents=True)
+    (npm_dir / "opencode.cmd").write_text("@echo off\r\n", encoding="utf-8")
+    native_exe.write_bytes(b"stub-exe")
+
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(shutil, "which", lambda name: None)
+    monkeypatch.setenv("PATH", str(npm_dir))
+
+    assert resolve_executable("opencode.cmd") == str(native_exe)
+
+
+def test_windows_named_shim_missing_from_path_raises(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(shutil, "which", lambda name: None)
+    monkeypatch.setenv("PATH", str(tmp_path))
+
+    with pytest.raises(ExecutableResolutionError, match="was not found on PATH"):
+        resolve_executable("opencode.cmd")
+
+
+def test_trajectory_and_warnings_are_written_with_bare_lf(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Real opencode on Windows ends lines with CRLF; the trajectory used to get CR CR LF.
+    task = load_task(SAMPLE_TASK_DIR)
+    ws = tmp_path / "ws"
+    out_dir = tmp_path / "out"
+    create_workspace(task, ws)
+    recorded = (OPENCODE_FIXTURES / "run.jsonl").read_text(encoding="utf-8").splitlines()
+    _write_scenario(
+        tmp_path,
+        monkeypatch,
+        {
+            "turns": [{"stdout_lines": [line + "\r" for line in recorded if line.strip()]}],
+            "export": {"exit_code": 1, "stderr": "session database locked\n"},
+        },
+    )
+
+    backend = create(executable=[sys.executable, str(FAKE_OPENCODE)], model="prov/mod")
+    turn = backend.start(task, ws, Budget(max_steps=10, max_seconds=10.0), out_dir)
+
+    assert turn.stop_reason is StopReason.DONE
+    assert turn.trajectory_path is not None
+    data = turn.trajectory_path.read_bytes()
+    assert b"\r" not in data
+    lines = data.decode("utf-8").split("\n")
+    assert lines[-1] == ""
+    assert [json.loads(line)["type"] for line in lines[:-1]]
+    warnings_bytes = (out_dir / "warnings.jsonl").read_bytes()
+    assert warnings_bytes
+    assert b"\r" not in warnings_bytes
+
+
+def test_unterminated_last_line_does_not_glue_the_resumed_turn(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    task = load_task(SAMPLE_TASK_DIR)
+    ws = tmp_path / "ws"
+    out_dir = tmp_path / "out"
+    create_workspace(task, ws)
+    recorded = [
+        line
+        for line in (OPENCODE_FIXTURES / "run.jsonl").read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    _write_scenario(
+        tmp_path,
+        monkeypatch,
+        {
+            "turns": [
+                {"stdout_lines": recorded[:-1], "stdout_tail": recorded[-1]},
+                {"events_file": str(OPENCODE_FIXTURES / "resume.jsonl")},
+            ],
+            "export": {"exit_code": 1, "stderr": "no export\n"},
+        },
+    )
+
+    backend = create(executable=[sys.executable, str(FAKE_OPENCODE)], model="prov/mod")
+    turn1 = backend.start(task, ws, Budget(max_steps=10, max_seconds=10.0), out_dir)
+    turn2 = backend.resume(
+        turn1.session, "again", ws, Budget(max_steps=10, max_seconds=10.0), out_dir
+    )
+
+    assert turn2.trajectory_path is not None
+    lines = turn2.trajectory_path.read_text(encoding="utf-8").split("\n")
+    assert lines[-1] == ""
+    for line in lines[:-1]:
+        json.loads(line)
