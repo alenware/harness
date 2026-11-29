@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -34,6 +34,20 @@ test('file digests use sorted names and exact bytes', () => {
   assert.equal(digestFiles(files), sha256(JSON.stringify([['alpha', sha256(files.alpha)], ['beta', sha256(files.beta)]])));
   assert.equal(digestFiles(files), digestFiles({ alpha: files.alpha, beta: files.beta }));
   assert.notEqual(digestFiles(files), digestFiles({ ...files, beta: Buffer.from('b\n') }));
+});
+
+test('the checker digest commits to the verifier modules and exact verdict command', (t) => {
+  const { base, checker } = checkerFixture(t);
+  const backend = sha256(readFileSync(process.execPath));
+  const entries = [
+    ['backend', backend], ['base', sha256(readFileSync(base))], ['bendtt', backend],
+    ['verdict command', sha256(JSON.stringify(['--no-install', '--no-env-file', 'main.ts', 'PROOF.bend', '--verdict']))],
+    ...['checker.mjs', 'protocol.mjs', 'verify.mjs'].map(name => [
+      `verifier/${name}`, sha256(readFileSync(new URL(name, import.meta.url))),
+    ]),
+    ['source/main.ts', sha256('fixture entry')],
+  ];
+  assert.equal(checker.digest, sha256(JSON.stringify(entries)));
 });
 
 test('malformed or extra files are rejected before executing Bend', (t) => {

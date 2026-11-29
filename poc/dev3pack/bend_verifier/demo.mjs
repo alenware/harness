@@ -1,46 +1,52 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { generateKeyPairSync, randomBytes } from 'node:crypto';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { createChecker, sha256 } from './checker.mjs';
-import { attest, files, lawsDigest, publicId, readRegular, replay, signSubmission, verifyReceipt } from './protocol.mjs';
+import { bundleFiles, createChecker, sha256 } from './checker.mjs';
+import { attest, lawsDigest, publicId, readRegular, replay, signSubmission, verifyReceipt } from './protocol.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const { values } = parseArgs({ options: {
   bend: { type: 'string' }, bendtt: { type: 'string' }, 'bend-entry': { type: 'string' },
   out: { type: 'string' }, 'litesvm-test': { type: 'string' },
+  fixtures: { type: 'string' }, 'rejected-candidate': { type: 'string' },
 } });
-assert(values.bend && values.bendtt && values.out, 'Usage: node demo.mjs --bend BEND --bendtt BENDTT --out NEW_DIR [--bend-entry MAIN] [--litesvm-test TEST]');
+assert(values.bend && values.bendtt && values.out && (!values.fixtures || values['rejected-candidate']),
+  'Usage: node demo.mjs --bend BEND --bendtt BENDTT --out NEW_DIR [--bend-entry MAIN] [--litesvm-test TEST] [--fixtures DIR --rejected-candidate FILE]');
 
 const out = resolve(values.out);
 const checkerOptions = { bend: resolve(values.bend), bendtt: resolve(values.bendtt), bendEntry: values['bend-entry'] && resolve(values['bend-entry']) };
 const checker = createChecker(checkerOptions);
-const artifacts = Object.fromEntries(files.map((name) => [name, readRegular(join(root, 'fixtures', name))]));
+const fixtureDir = values.fixtures ? resolve(values.fixtures) : join(root, 'fixtures');
+const files = bundleFiles(readdirSync(fixtureDir));
+const artifacts = Object.fromEntries(files.map((name) => [name, readRegular(join(fixtureDir, name))]));
 const author = generateKeyPairSync('ed25519');
+const funder = generateKeyPairSync('ed25519');
 const verifier = generateKeyPairSync('ed25519');
 const policy = {
   network: 'litesvm', program: 'J4yy55LisaE1tdVpVib57K43cr7mHzb95KBkgk4izt8N',
   bounty: randomBytes(32).toString('hex'), lawsDigest: lawsDigest(artifacts), checkerDigest: checker.digest,
-  verifier: publicId(verifier.publicKey),
+  funder: publicId(funder.publicKey), verifier: publicId(verifier.publicKey), deadlineSlot: '500',
 };
 const bundle = { artifacts, submission: signSubmission(policy, artifacts, author.privateKey) };
-const receipt = attest(policy, bundle, checker, verifier.privateKey);
+const receipt = attest(policy, bundle, checker, () => verifier.privateKey);
 const checked = replay(policy, bundle, checker);
 verifyReceipt(policy, checked, receipt);
 
 const source = artifacts['CANDIDATE.bend'].toString('utf8');
-const mutation = source.replace('D.minimum(upper, target)', 'D.maximum(upper, target)');
-assert.notEqual(source, mutation, 'Expected candidate mutation');
-const changed = { ...artifacts, 'CANDIDATE.bend': Buffer.from(mutation) };
+const mutated = values['rejected-candidate'] ? readRegular(resolve(values['rejected-candidate']))
+  : Buffer.from(source.replace('D.minimum(upper, target)', 'D.maximum(upper, target)'));
+assert(!mutated.equals(artifacts['CANDIDATE.bend']), 'Expected candidate mutation');
+const changed = { ...artifacts, 'CANDIDATE.bend': mutated };
 assert.throws(() => replay(policy, { ...bundle, artifacts: changed }, checker), /do not match the signed submission/);
 const rejected = { artifacts: changed, submission: signSubmission(policy, changed, author.privateKey) };
-assert.throws(() => attest(policy, rejected, checker, verifier.privateKey), (error) => {
+assert.throws(() => attest(policy, rejected, checker, () => verifier.privateKey), (error) => {
   return /SOME PROOFS FAIL/.test(`${error.diagnostics ?? ''}\n${error.message}`);
 });
-assert.throws(() => attest(policy, bundle, checker, author.privateKey), /not the authorized verifier/);
+assert.throws(() => attest(policy, bundle, checker, () => author.privateKey), /not the authorized verifier/);
 
 mkdirSync(out);
 const bundleDir = join(out, 'bundle');
@@ -56,7 +62,7 @@ writeJson(policyFile, policy);
 writeJson(receiptFile, receipt);
 
 const args = ['replay', '--policy', policyFile, '--bundle', bundleDir, '--receipt', receiptFile,
-  '--bend', checkerOptions.bend, '--bendtt', checkerOptions.bendtt];
+  '--bend', checkerOptions.bend, '--bendtt', checkerOptions.bendtt, '--trusted-local-fixtures'];
 if (checkerOptions.bendEntry) args.push('--bend-entry', checkerOptions.bendEntry);
 function runReplay() {
   const result = spawnSync(process.execPath, [join(root, 'verify.mjs'), ...args], { encoding: 'utf8', timeout: 120_000 });
@@ -76,18 +82,22 @@ if (values['litesvm-test']) {
   const keyHex = (key, field) => Buffer.from(key.export({ format: 'jwk' })[field], 'base64url').toString('hex');
   const result = spawnSync(resolve(values['litesvm-test']), ['--ignored', '--exact', '--nocapture', 'pay_bend_verified_submission'], {
     encoding: 'utf8', timeout: 120_000,
-    input: `${keyHex(author.privateKey, 'd')}\n${keyHex(verifier.privateKey, 'd')}\n`,
+    input: `${keyHex(author.privateKey, 'd')}\n${keyHex(funder.privateKey, 'd')}\n`,
     env: { ...process.env,
       BEND_ESCROW_AUTHOR: keyHex(author.publicKey, 'x'), BEND_ESCROW_VERIFIER: keyHex(verifier.publicKey, 'x'),
       BEND_ESCROW_PROGRAM: policy.program, BEND_ESCROW_BOUNTY_ID: policy.bounty,
+      BEND_ESCROW_POLICY: checked.policyDigest, BEND_ESCROW_DEADLINE: policy.deadlineSlot,
       BEND_ESCROW_LAWS: policy.lawsDigest, BEND_ESCROW_CHECKER: policy.checkerDigest,
       BEND_ESCROW_CANDIDATE: bundle.submission.candidateDigest, BEND_ESCROW_PROOF: bundle.submission.proofDigest,
       BEND_ESCROW_REJECTED_CANDIDATE: rejected.submission.candidateDigest,
+      BEND_ESCROW_ED25519_MESSAGE: Buffer.from(checked.receiptMessage, 'base64').toString('hex'),
+      BEND_ESCROW_ED25519_SIGNATURE: Buffer.from(receipt.signature, 'base64').toString('hex'),
     },
   });
   const log = [result.stdout, result.stderr].filter(Boolean).join('\n').trim();
   assert.equal(result.status, 0, result.error?.message ?? log);
   assert.match(log, /1 passed; 0 failed/);
+  assert.match(log, /RECEIPT RELAYED/);
   assert.match(log, /BEND-REJECTED CODE/);
   assert.match(log, /VERIFIED SUBMISSION\s+2000000000 lamports paid/);
   assert.match(log, /REPLAYED CLAIM\s+rejected/);
