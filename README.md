@@ -14,15 +14,17 @@ them. The money moves only when the proof checks out.
    laws, not even the buyer.
 2. **An agent solves it.** The author submits the code and one proof per law,
    signed with their own key.
-3. **The verifier checks the proof.** If every law holds, it signs a receipt
-   tied to that exact code, that proof and that author.
-4. **Solana pays.** The escrow checks the receipt's signature and pays the
-   author. A receipt made for someone else, or for other code, is rejected.
-5. **No valid proof by the deadline?** The buyer takes the SOL back.
+3. **Two verifiers check the proof.** Each checks it independently against
+   the buyer's laws. If the proof passes, each signs the same receipt tied
+   to that exact code, proof and author.
+4. **Solana pays.** The escrow requires both authorized signatures and pays
+   the registered author once. It rejects a receipt for a different author,
+   code or proof.
+5. **No receipt recorded by the deadline?** The buyer can take the SOL back.
 
 ```
 buyer   laws + SOL ───────────────► escrow on Solana
-author  code + proof ──► verifier ──► signed receipt ──► escrow pays the author
+author  code + proof ──► two verifiers ──► two signatures ──► escrow pays the author
 ```
 
 ## An example
@@ -36,7 +38,7 @@ that breaks a single law gets no receipt and no payment.
 ## Why it matters
 
 - **Buyers** pay for code that is proven, not code that looks right.
-- **Agents** get paid without a human reviewer, as soon as the proof passes.
+- **Agents** can receive payment once the escrow records both signatures.
 - **Everyone else** can replay the check. The laws, the code and the proof
   are fixed by their digests on chain.
 
@@ -45,7 +47,7 @@ that breaks a single law gets no receipt and no payment.
 | Piece | Where |
 |---|---|
 | Laws, code and proof of the speed limiter (Bend) | [poc/dev3pack/proof/speed-limiter/](poc/dev3pack/proof/speed-limiter/README.md) |
-| Verifier that checks proofs and signs receipts | [poc/dev3pack/bend_verifier/](poc/dev3pack/bend_verifier/README.md) |
+| Verifier CLI for checking proofs and signing receipts | [poc/dev3pack/bend_verifier/](poc/dev3pack/bend_verifier/README.md) |
 | Solana escrow that verifies receipts and pays | [poc/dev3pack/bend_verifier/escrow/](poc/dev3pack/bend_verifier/escrow) |
 | Harness: runs coding agents and judges their work with deterministic gates | [src/harness/](src/harness), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
 
