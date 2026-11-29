@@ -1,7 +1,9 @@
 use anchor_lang::{
-    compat::solana_instructions_sysvar, error::ERROR_CODE_OFFSET, prelude::Pubkey,
-    solana_program::instruction::Instruction, system_program, AccountDeserialize, InstructionData,
-    ToAccountMetas,
+    compat::solana_instructions_sysvar,
+    error::ERROR_CODE_OFFSET,
+    prelude::Pubkey,
+    solana_program::{instruction::Instruction, system_instruction},
+    system_program, AccountDeserialize, InstructionData, ToAccountMetas,
 };
 use litesvm::LiteSVM;
 use solana_keypair::Keypair;
@@ -103,7 +105,7 @@ impl Scenario {
         signature: [u8; 64],
         message: &[u8],
     ) -> Result<String, String> {
-        let verify = ed25519(verifier, signature, message);
+        let verify = ed25519(&[(verifier, signature)], message);
         let record = self.record_instruction(submission);
         send(&mut self.svm, &self.relayer, vec![verify, record])
     }
@@ -175,21 +177,29 @@ fn escrow(data: impl InstructionData, accounts: impl ToAccountMetas) -> Instruct
     )
 }
 
-fn ed25519(verifier: Pubkey, signature: [u8; 64], message: &[u8]) -> Instruction {
-    let mut data = vec![1, 0];
-    for field in [
-        48,
-        u16::MAX,
-        16,
-        u16::MAX,
-        112,
-        message.len() as u16,
-        u16::MAX,
-    ] {
-        data.extend_from_slice(&field.to_le_bytes());
+fn ed25519(signatures: &[(Pubkey, [u8; 64])], message: &[u8]) -> Instruction {
+    let count = signatures.len() as u16;
+    let header_size = 2 + 14 * count;
+    let message_offset = header_size + 96 * count;
+    let mut data = vec![count as u8, 0];
+    for i in 0..count {
+        let public_key_offset = header_size + 96 * i;
+        for field in [
+            public_key_offset + 32,
+            u16::MAX,
+            public_key_offset,
+            u16::MAX,
+            message_offset,
+            message.len() as u16,
+            u16::MAX,
+        ] {
+            data.extend_from_slice(&field.to_le_bytes());
+        }
     }
-    data.extend_from_slice(verifier.as_ref());
-    data.extend_from_slice(&signature);
+    for (verifier, signature) in signatures {
+        data.extend_from_slice(verifier.as_ref());
+        data.extend_from_slice(signature);
+    }
     data.extend_from_slice(message);
     Instruction::new_with_bytes(ED25519_PROGRAM_ID, &data, vec![])
 }
@@ -343,6 +353,12 @@ fn assert_payout(
         demo.relayer.pubkey()
     );
     assert!(demo.state() == BountyState::Verified);
+    rejected(
+        demo.record(original, verifier, signature, message),
+        EscrowError::BountyClosed,
+    );
+    assert!(demo.state() == BountyState::Verified);
+    assert_eq!(demo.balances(), locked);
     let wrong_author = demo.relayer.pubkey();
     assert!(demo.claim(original, wrong_author).is_err());
     demo.svm.warp_to_slot(demo.receipt.deadline_slot);
@@ -379,6 +395,63 @@ fn settlement_checks_native_ed25519_and_binds_the_exact_submission() {
         EscrowError::WrongVerifier,
     );
     assert_payout(demo, signature, &message, [21; 32]);
+}
+
+#[test]
+fn record_requires_one_local_signature_immediately_before_it() {
+    let funder = Keypair::new();
+    let author = Keypair::new();
+    let verifier = Keypair::new();
+    let second = Keypair::new();
+    let receipt = synthetic(&funder, &author);
+    let message = receipt.signing_bytes().unwrap();
+    let signed = (verifier.pubkey(), verifier.sign_message(&message).into());
+    let mut demo = Scenario::open_and_submit(funder, author, verifier.pubkey(), receipt);
+    let record = demo.record_instruction(demo.submission);
+    let locked = demo.balances();
+    let two_signatures = ed25519(
+        &[
+            signed,
+            (second.pubkey(), second.sign_message(&message).into()),
+        ],
+        &message,
+    );
+    rejected(
+        send(
+            &mut demo.svm,
+            &demo.relayer,
+            vec![two_signatures, record.clone()],
+        ),
+        EscrowError::InvalidEd25519Instruction,
+    );
+
+    let canonical = ed25519(&[signed], &message);
+    // An explicit index of zero still points to this precompile instruction.
+    for index_offset in [4, 8, 14] {
+        let mut explicit_index = canonical.clone();
+        explicit_index.data[index_offset..index_offset + 2].copy_from_slice(&0u16.to_le_bytes());
+        rejected(
+            send(
+                &mut demo.svm,
+                &demo.relayer,
+                vec![explicit_index, record.clone()],
+            ),
+            EscrowError::InvalidEd25519Instruction,
+        );
+    }
+
+    let intervening =
+        system_instruction::transfer(&demo.relayer.pubkey(), &demo.author.pubkey(), 0);
+    rejected(
+        send(
+            &mut demo.svm,
+            &demo.relayer,
+            vec![canonical, intervening, record],
+        ),
+        EscrowError::MissingEd25519Instruction,
+    );
+    assert!(demo.state() == BountyState::Open);
+    assert_eq!(demo.balances(), locked);
 }
 
 #[test]
