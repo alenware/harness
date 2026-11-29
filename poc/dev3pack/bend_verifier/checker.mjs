@@ -7,17 +7,14 @@ import { basename, dirname, join, resolve } from 'node:path';
 export const BEND_VERSION = '2.0.40';
 
 const MAX_SOURCE_BYTES = 128 * 1024;
-const SOURCE_FILES = {
-  'CANDIDATE.bend': ['Base', './DOMAIN.bend'],
-  'DOMAIN.bend': ['Base'],
-  'LAWS.bend': ['Base', './DOMAIN.bend', './CANDIDATE.bend'],
-  'PROOF.bend': ['Base', './DOMAIN.bend', './CANDIDATE.bend', './LAWS.bend'],
-};
-const REQUIRED_IMPORTS = {
-  'LAWS.bend': ['./DOMAIN.bend', './CANDIDATE.bend'],
-  'PROOF.bend': ['./LAWS.bend'],
-};
 const decoder = new TextDecoder('utf-8', { fatal: true });
+
+export function bundleFiles(names) {
+  const hasDomain = names.includes('DOMAIN.bend');
+  const hasSpec = names.includes('SPEC.bend');
+  if (hasDomain === hasSpec) throw new Error('Expected exactly one specification module: DOMAIN.bend or SPEC.bend');
+  return [hasSpec ? 'SPEC.bend' : 'DOMAIN.bend', 'LAWS.bend', 'CANDIDATE.bend', 'PROOF.bend'];
+}
 
 export function sha256(bytes) {
   return createHash('sha256').update(bytes).digest('hex');
@@ -31,7 +28,7 @@ function digestEntries(entries) {
   return sha256(JSON.stringify(entries));
 }
 
-function validateImports(name, source) {
+function validateImports(name, source, allowed, required = []) {
   let header = true;
   const imports = new Set();
   for (const rawLine of source.split('\n')) {
@@ -41,7 +38,7 @@ function validateImports(name, source) {
       // Bend 2.0.40 resolves imports before the kernel sees the submission.
       const parsed = /^import\s+(\S+)(?:\s+as\s+([A-Za-z_]\w*))?\s*(?:#.*)?$/.exec(line);
       const module = parsed?.[1];
-      if (!module || !SOURCE_FILES[name].includes(module) || ((module === 'Base') === Boolean(parsed[2]))) {
+      if (!module || !allowed.includes(module) || ((module === 'Base') === Boolean(parsed[2]))) {
         throw new Error(`${name}: import outside the verification bundle`);
       }
       imports.add(module);
@@ -50,21 +47,34 @@ function validateImports(name, source) {
       if (/\bimport\b/.test(line)) throw new Error(`${name}: import outside the module header`);
     }
   }
-  for (const module of REQUIRED_IMPORTS[name] ?? []) {
+  for (const module of required) {
     if (!imports.has(module)) throw new Error(`${name}: must import ${module}`);
   }
 }
 
 function snapshot(files) {
-  const names = Object.keys(SOURCE_FILES);
-  if (Reflect.ownKeys(files).length !== names.length) throw new Error('Expected exactly four Bend files');
+  const keys = Reflect.ownKeys(files);
+  const names = bundleFiles(keys);
+  if (keys.length !== names.length) throw new Error('Expected exactly four Bend files');
+  const [specification] = names;
+  const specImport = `./${specification}`;
+  const allowedImports = {
+    [specification]: ['Base'],
+    'LAWS.bend': ['Base', specImport, './CANDIDATE.bend'],
+    'CANDIDATE.bend': ['Base', specImport],
+    'PROOF.bend': ['Base', specImport, './CANDIDATE.bend', './LAWS.bend'],
+  };
+  const requiredImports = {
+    'LAWS.bend': [specImport, './CANDIDATE.bend'],
+    'PROOF.bend': ['./LAWS.bend'],
+  };
   return Object.fromEntries(names.map((name) => {
     const bytes = files[name];
     if (!Object.hasOwn(files, name) || !Buffer.isBuffer(bytes) || !bytes.length || bytes.length > MAX_SOURCE_BYTES) {
       throw new Error(`${name}: a nonempty Buffer of at most ${MAX_SOURCE_BYTES} bytes is required`);
     }
     const copy = Buffer.from(bytes);
-    validateImports(name, decoder.decode(copy));
+    validateImports(name, decoder.decode(copy), allowedImports[name], requiredImports[name]);
     return [name, copy];
   }));
 }
