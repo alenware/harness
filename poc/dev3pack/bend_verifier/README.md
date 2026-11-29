@@ -10,15 +10,18 @@ The four files are `CANDIDATE.bend`, `PROOF.bend`, `LAWS.bend`, and exactly one 
 
 ```sh
 node verify.mjs replay --policy replay/bounty-policy.json --bundle replay/bundle \
-  --receipt replay/receipt.json --bend /path/to/bend/bin/bend --bendtt /path/to/bendtt \
+  --receipt replay/receipt.json --receipt replay/receipt-2.json \
+  --bend /path/to/bend/bin/bend --bendtt /path/to/bendtt \
   --bubblewrap /usr/bin/bwrap
 ```
 
-The replay checks the signed delivery, enforces the policy digests, runs `PROOF.bend --verdict`, and checks the receipt when supplied. It prints the policy and submission digests, the Borsh message in base64, and `ALL PROOFS CHECK`. For untrusted artifacts use `--bubblewrap /usr/bin/bwrap` on Linux. To issue a receipt, use `attest` with `--bubblewrap /usr/bin/bwrap --signer /secure/path/to/ed25519.pem` in place of `--receipt`. The CLI loads that key only after the checker passes. The author can create `submission.json` with `signSubmission(policy, artifacts, privateKey)` in `protocol.mjs`.
+Replay checks the signed delivery, enforces the policy digests and runs `PROOF.bend --verdict`. With two `--receipt` flags, it also verifies both signatures over that delivery and requires two distinct authorized keys. Pass the files in either order or omit both flags for proof-only replay. It prints the policy and submission digests, the Borsh message in base64, and `ALL PROOFS CHECK`. For untrusted artifacts use `--bubblewrap /usr/bin/bwrap` on Linux. To issue a receipt, use `attest` with `--bubblewrap /usr/bin/bwrap --signer /secure/path/to/ed25519.pem` in place of the receipt flags. The CLI loads that key only after the checker passes. The author can create `submission.json` with `signSubmission(policy, artifacts, privateKey)` in `protocol.mjs`.
 
 The checker digest pins the launcher, Base, Bend source files when using Bun, the kernel, the wrapper modules and the verdict command arguments. To replay the trusted Windows evidence, use Bun 1.4.4 with the original Bend v2.0.40 source plus `windows-import-paths.patch`. Use `--trusted-local-fixtures` in place of `--bubblewrap` with `--bend /path/to/bun.exe --bend-entry /path/to/bend2/main.ts --bendtt /path/to/bendtt.exe` and the kernel built from the official same-tag `bendtt.lean` with Lean 4.34.0. The trust flag is available only for replay. A new policy can commit to a Linux toolchain. Use the earlier commit for archived v1 policies and receipts.
 
 The Linux Bubblewrap path uses separate namespaces and an empty filesystem root with read-only toolchain and system library mounts. It mounts the staged submission and a temporary home. Use a trusted, dedicated toolchain directory and a host with unprivileged user namespaces enabled. The CLI bounds input size, checker time and output.
+
+The checker digest includes `verify.mjs`. To replay a policy issued with an earlier checker, use the pinned revision that matches that policy's digest.
 
 ## Solana receipt v2
 
@@ -26,7 +29,7 @@ The buyer opens the bounty with the policy digest, laws and checker digests, two
 
 The signed message is the ASCII prefix `dev3pack/bend-receipt/v2` followed by a fixed-width Borsh struct. In order it contains the program ID, funder public key, bounty ID, policy digest, author public key, laws digest, checker digest, candidate digest, proof digest, and an unsigned 64-bit little-endian deadline slot. Keys and digests occupy 32 bytes each. The program reconstructs these bytes from its accounts.
 
-Each JSON receipt carries its verifier key and signature. Replay checks one receipt at a time. The relayer places a native Ed25519 instruction immediately before `record_verification` with a two-offset header, two public-key/signature pairs and one shared 320-byte message. The escrow accepts either signer order and requires both authorized keys. Any relayer can then call `finalize_and_pay` to pay the recorded author once. At expiry, the funder can refund an unverified bounty and a recorded winner can still claim. For archived single-verifier policies and receipts, use the PR #24 revision.
+Each JSON receipt carries its verifier key and signature. The relayer places a native Ed25519 instruction immediately before `record_verification` with a two-offset header, two public-key/signature pairs and one shared 320-byte message. The escrow accepts either signer order and requires both authorized keys. Any relayer can then call `finalize_and_pay` to pay the recorded author once. At expiry, the funder can refund an unverified bounty and a recorded winner can still claim. For archived single-verifier policies and receipts, use the PR #24 revision.
 
 ## Local acceptance
 
