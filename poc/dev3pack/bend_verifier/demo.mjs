@@ -1,3 +1,4 @@
+// Trusted local fixtures only. This demo runs Bend and signs receipts without a sandbox.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { generateKeyPairSync, randomBytes } from 'node:crypto';
