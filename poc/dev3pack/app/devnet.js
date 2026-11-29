@@ -40,7 +40,9 @@ window.lawbountyDevnetReady = (async () => {
   async function readMarketBounty(address) {
     const bounty = await get(address, "Bounty");
     const rewardText = showAmount(bounty.amount);
-    return {state:bounty.state, stateClass:bountyStateClass(bounty.state), funder:bounty.funder, rewardText, reward:Number(rewardText)};
+    const quorum = `${bounty.threshold} of ${bounty.verifiers.length}`;
+    const verification = ["Verified", "Paid"].includes(bounty.state) ? quorum + " receipts" : quorum + " required";
+    return {state:bounty.state, stateClass:bountyStateClass(bounty.state), funder:bounty.funder, rewardText, reward:Number(rewardText), verification};
   }
 
   function decodeBendFile(value) {

@@ -162,9 +162,8 @@ h1:focus{outline:none}
 .tbl .num{text-align:right}
 .bounty-table{table-layout:fixed}
 .bounty-table .col-buyer{width:164px}
-.bounty-table .col-reward{width:67px}
-.bounty-table .col-bond{width:77px}
-.bounty-table .col-window{width:91px}
+.bounty-table .col-reward{width:94px}
+.bounty-table .col-verification{width:186px}
 .bounty-table .col-state{width:123px}
 .bounty-table .col-action{width:102px}
 .bounty-table th,.bounty-table td{padding-inline:8px}
@@ -194,6 +193,8 @@ th[aria-sort="descending"] .sort-btn::after{border-top:4px solid var(--pink)}
 .bounty-table a{scroll-margin-top:44px}
 .buyer-cell .who{gap:6px;vertical-align:middle}
 .buyer-meta{display:block;font-size:11.5px;white-space:nowrap}
+.verification-cell{display:grid;gap:2px;font-size:12px;line-height:1.35}
+.verification-cell .sub,.bounty-table .verification-cell .sol{font-size:11.5px}
 .window-cell{white-space:nowrap}
 .window-cell .sub{font-size:11px}
 .b-id{font-family:var(--mono);font-size:12px;color:var(--muted)}
@@ -580,9 +581,10 @@ function ago(ms) {
 const SLOT0 = T("2026-11-01T00:00:00Z");
 const slotAt = (ms) => (341000000 + Math.floor((ms - SLOT0) / 400)).toLocaleString("en-US");
 function fmtSol(v) { return String(Math.round(v * 1000) / 1000); }
-function sol(v, cls) {
-  return '<span class="sol ' + (cls || "") + '"><svg class="sol-g" aria-hidden="true" focusable="false"><use href="#solg"></use></svg><span>' + fmtSol(v) + '</span><span class="sol-u">SOL</span></span>';
+function renderSol(amount, cls) {
+  return '<span class="sol ' + (cls || "") + '"><svg class="sol-g" aria-hidden="true" focusable="false"><use href="#solg"></use></svg><span>' + esc(amount) + '</span> <span class="sol-u">SOL</span></span>';
 }
+function sol(v, cls) { return renderSol(fmtSol(v), cls); }
 function hue(s) { let h = 0; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) % 360; return h; }
 
 /* ---------- people (addresses are generated, not real) ---------- */
@@ -593,10 +595,12 @@ const PEOPLE = {
 const ROLE_NAME = { buyer: "Buyer", author: "Author", runner: "Runner", challenger: "Challenger", program: "Program" };
 const PROGRAM_ID = addr("program");
 function A(key) { return key === "program" ? PROGRAM_ID : addr(key); }
+function walletAvatar(address, cls) {
+  return '<span class="av ' + (cls || "") + '" style="background:hsl(' + hue(address) + ' 42% 32%)" aria-hidden="true">' + esc(address.slice(0, 2)) + "</span>";
+}
 function avatar(key, cls) {
   if (key === "program") return '<span class="av prog ' + (cls || "") + '" aria-hidden="true">P</span>';
-  const a = A(key);
-  return '<span class="av ' + (cls || "") + '" style="background:hsl(' + hue(a) + ' 42% 32%)" aria-hidden="true">' + esc(a.slice(0, 2)) + "</span>";
+  return walletAvatar(A(key), cls);
 }
 function addrEl(key) {
   if (key === "program") return '<span class="addr" title="' + PROGRAM_ID + '">Escrow program</span>';
@@ -825,8 +829,8 @@ const SORT_COLUMNS = [
   { key: "title", label: "Bounty", sortLabel: "Bounty title", value: (b) => b.title },
   { key: "buyer", label: "Buyer", sortLabel: "Buyer payout rate", value: (b) => b.live ? null : PEOPLE[b.buyer].paidPct, descFirst: true },
   { key: "reward", label: "Reward", sortLabel: "Reward", value: (b) => b.reward, num: true, descFirst: true },
-  { key: "bond", label: "Min bond", sortLabel: "Min bond", value: (b) => b.bond, num: true },
-  { key: "window", label: "Window", sortLabel: "Window length", value: (b) => b.windowH },
+  { key: "bond", sortLabel: "Minimum bond", value: (b) => b.bond },
+  { key: "window", sortLabel: "Dispute window length", value: (b) => b.windowH },
   { key: "state", label: "State", sortLabel: "State", value: (b) => b.live ? b.state : STATE[stateOf(b)].label },
 ];
 const newest = (a, b) => b.openedAt - a.openedAt || b.id.localeCompare(a.id);
@@ -962,9 +966,9 @@ function liveMarketRow(b) {
   return '<tr data-featured-bounty="' + b.address + '"><td class="first" data-label="Bounty"><span class="b-title">' + b.title + '</span>' +
     '<div class="b-meta"><span class="b-id">' + short(b.address,6,4) + '</span><span class="fn">speed-limiter</span><span class="tag">Devnet</span><span class="tag">Bend</span>' +
     '<a href="' + link + '?files=1">Files</a></div></td>' +
-    '<td data-label="Buyer"><span class="addr" title="' + esc(b.funder || "") + '">' + (b.funder ? esc(short(b.funder,6,4)) : "—") + '</span></td>' +
-    '<td class="num" data-label="Reward"><span class="sol" data-featured-amount>' + (b.rewardText ? esc(b.rewardText) + ' SOL' : '—') + '</span></td>' +
-    '<td class="num" data-label="Min bond">—</td><td data-label="Window">—</td>' +
+    '<td data-label="Buyer">' + (b.funder ? '<span class="who" title="' + esc(b.funder) + '">' + walletAvatar(b.funder,"sm") + '<span class="addr">' + esc(short(b.funder)) + '</span></span>' : '—') + '</td>' +
+    '<td class="num" data-label="Reward"><span data-featured-amount>' + (b.rewardText ? renderSol(b.rewardText) : '—') + '</span></td>' +
+    '<td data-label="Verification"><div class="verification-cell"><strong>Bend proof</strong><span class="sub" data-featured-verification>' + esc(b.verification || liveBountyStatus) + '</span></div></td>' +
     '<td data-label="State"><span class="' + (b.state ? esc(b.stateClass) : "sub") + '" data-featured-state>' + esc(b.state || liveBountyStatus) + '</span></td>' +
     '<td class="cta"><a class="btn btn-pink btn-sm" href="' + link + '">View bounty</a></td></tr>';
 }
@@ -1000,9 +1004,9 @@ function viewBounties() {
         '<details class="more-filters"><summary>More filters</summary><div class="filter-fields">' + MORE_FILTERS.map(filterField).join("") + "</div></details>" +
       "</form>" +
       '<div class="results-bar"><p class="result-count" id="count" aria-live="polite"></p><div class="active-filters" id="active-filters"></div></div>' +
-      '<table class="tbl stack bounty-table"><colgroup><col><col class="col-buyer"><col class="col-reward"><col class="col-bond"><col class="col-window"><col class="col-state"><col class="col-action"></colgroup>' +
-      "<thead><tr>" + SORT_COLUMNS.map(({ key, label, sortLabel, num }) =>
-        '<th scope="col"' + (num ? ' class="num"' : "") + '><button type="button" class="sort-btn" data-column="' + key +
+      '<table class="tbl stack bounty-table"><colgroup><col><col class="col-buyer"><col class="col-reward"><col class="col-verification"><col class="col-state"><col class="col-action"></colgroup>' +
+      "<thead><tr>" + SORT_COLUMNS.filter(({label}) => label).map(({ key, label, sortLabel, num }) =>
+        (key === "state" ? '<th scope="col">Verification</th>' : "") + '<th scope="col"' + (num ? ' class="num"' : "") + '><button type="button" class="sort-btn" data-column="' + key +
         '" aria-label="Sort by ' + sortLabel.toLowerCase() + '" title="Sort by ' + sortLabel.toLowerCase() + '">' + label + "</button></th>").join("") +
       '<th scope="col"><span class="sr">Action</span></th></tr></thead>' +
       '<tbody id="rows"></tbody></table>' +
@@ -1088,7 +1092,7 @@ function renderRows() {
   if (!list.length) {
     const hint = filt.min && filt.max && Number(filt.min) > Number(filt.max)
       ? "Set the minimum reward at or below the maximum." : "Try removing a filter or broadening your search.";
-    tb.innerHTML = '<tr><td colspan="7" class="empty"><strong>No bounties match.</strong><p>' + hint +
+    tb.innerHTML = '<tr><td colspan="6" class="empty"><strong>No bounties match.</strong><p>' + hint +
       '</p><button type="button" class="clear-filters" data-clear-filters>Clear all filters</button></td></tr>';
     return;
   }
@@ -1101,8 +1105,8 @@ function renderRows() {
       '<td data-label="Buyer"><div class="buyer-cell">' + who(b.buyer) +
         '<span class="sub buyer-meta">' + p.opened + " bounties · " + p.paidPct + "% paid out</span></div></td>" +
       '<td data-label="Reward" class="num">' + sol(b.reward) + "</td>" +
-      '<td data-label="Min bond" class="num">' + sol(b.bond) + "</td>" +
-      '<td data-label="Window"><span class="window-cell">' + windowCell(b) + "</span></td>" +
+      '<td data-label="Verification"><div class="verification-cell"><span><span class="sub">Minimum bond</span> ' + sol(b.bond) + '</span>' +
+        '<span><span class="sub">Dispute window</span> <span class="window-cell">' + windowCell(b) + '</span></span></div></td>' +
       '<td data-label="State">' + pill(b) + "</td>" +
       '<td class="cta"><a class="btn btn-pink btn-sm" href="#/bounty/' + b.id + '" aria-label="View bounty #' + b.id + '">View bounty</a></td>' +
     "</tr>";
