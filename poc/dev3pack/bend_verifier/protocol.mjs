@@ -1,9 +1,9 @@
 import { createPrivateKey, createPublicKey, sign, verify } from 'node:crypto';
-import { closeSync, fstatSync, lstatSync, openSync, readSync } from 'node:fs';
+import { closeSync, fstatSync, lstatSync, openSync, readdirSync, readSync } from 'node:fs';
 import { join } from 'node:path';
-import { digestFiles, sha256 } from './checker.mjs';
+import { bundleFiles, digestFiles, sha256 } from './checker.mjs';
 
-export const files = ['DOMAIN.bend', 'LAWS.bend', 'CANDIDATE.bend', 'PROOF.bend'];
+export const files = bundleFiles(['DOMAIN.bend']);
 const policyFields = ['network', 'program', 'bounty', 'lawsDigest', 'checkerDigest', 'verifier'];
 const submissionFields = ['author', 'candidateDigest', 'proofDigest', 'signature'];
 const receiptFields = ['submissionDigest', 'verdict', 'signature'];
@@ -88,14 +88,16 @@ export function readJson(path) {
 
 export function loadBundle(path) {
   if (!lstatSync(path).isDirectory()) throw new Error('Bundle must be a regular directory');
+  const names = bundleFiles(readdirSync(path));
   return {
     submission: readJson(join(path, 'submission.json')),
-    artifacts: Object.fromEntries(files.map((name) => [name, readRegular(join(path, name))])),
+    artifacts: Object.fromEntries(names.map((name) => [name, readRegular(join(path, name))])),
   };
 }
 
 export function lawsDigest(artifacts) {
-  return digestFiles({ 'DOMAIN.bend': artifacts['DOMAIN.bend'], 'LAWS.bend': artifacts['LAWS.bend'] });
+  const [specification] = bundleFiles(Object.keys(artifacts));
+  return digestFiles({ [specification]: artifacts[specification], 'LAWS.bend': artifacts['LAWS.bend'] });
 }
 
 export function signSubmission(policy, artifacts, key) {

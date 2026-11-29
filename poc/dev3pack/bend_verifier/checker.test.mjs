@@ -49,6 +49,21 @@ test('verification binds the proof to the frozen laws and the laws to the candid
   assert.throws(() => checker.check({ ...bundle, 'LAWS.bend': Buffer.from('import ./DOMAIN.bend as D') }), /must import .*CANDIDATE/);
 });
 
+test('SPEC bundles enforce the selected specification and its required imports', (t) => {
+  const { base, checker } = checkerFixture(t);
+  const { 'DOMAIN.bend': specification, ...modules } = bundle;
+  const artifacts = { 'SPEC.bend': specification };
+  for (const [name, bytes] of Object.entries(modules)) {
+    artifacts[name] = Buffer.from(bytes.toString('utf8').replaceAll('DOMAIN.bend', 'SPEC.bend'));
+  }
+  writeFileSync(base, 'changed base');
+  assert.throws(() => checker.check(artifacts), /toolchain changed before verification/);
+  assert.throws(() => checker.check({ ...artifacts, 'DOMAIN.bend': specification }), /exactly one specification module/);
+  assert.throws(() => checker.check({ ...artifacts, 'CANDIDATE.bend': bundle['CANDIDATE.bend'] }), /outside the verification bundle/);
+  const laws = Buffer.from('import ./CANDIDATE.bend as Candidate\n');
+  assert.throws(() => checker.check({ ...artifacts, 'LAWS.bend': laws }), /must import .*SPEC/);
+});
+
 test('absolute, outside, Hub and foreign imports are rejected before executing Bend', (t) => {
   const { checker } = checkerFixture(t);
   for (const module of ['../other.bend', '/other.bend', 'demo@1.0.0.0/other.bend', './PROOF.bend']) {

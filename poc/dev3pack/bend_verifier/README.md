@@ -6,6 +6,8 @@ The buyer publishes the bounty policy. The author signs the digests of their cod
 
 Use Node.js and the checker and BendTT kernel selected by the buyer. Obtain `bounty-policy.json`, or its expected policy digest, directly from the buyer or the funding record. The policy fixes the network, program, bounty ID, laws, checker, and authorized Ed25519 public key. A delivery exported by `demo.mjs` contains `bundle/submission.json` and four exact source files. Keep the files in their original encoding.
 
+The four files are `CANDIDATE.bend`, `PROOF.bend`, `LAWS.bend`, and exactly one specification module named `DOMAIN.bend` or `SPEC.bend`. Imports must use the selected module's actual filename. The buyer's laws digest binds that filename and its bytes along with `LAWS.bend`.
+
 ```sh
 node verify.mjs replay --policy replay/bounty-policy.json --bundle replay/bundle \
   --receipt replay/receipt.json --bend /path/to/bend/bin/bend --bendtt /path/to/bendtt
