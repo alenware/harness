@@ -4,8 +4,9 @@ A static mock of the bounty marketplace: a buyer locks a reward and the digests
 of its rules, an author submits code, a runner posts a bonded verdict, and a
 challenger can void it with one input that breaks a rule.
 
-It is one HTML file with invented data. It does not load a wallet library, sign
-anything or call the network. Every action button opens a dialog that says so.
+The marketplace routes use sample data and simulated transactions. The Devnet
+route reads the Bend escrow and prepares real devnet transactions. The wallet
+dialog reads the connected account's public balance on devnet.
 
 ## Run it
 
@@ -23,35 +24,45 @@ Then open <http://127.0.0.1:8770>.
 | `#/bounty/<id>` | Rules, candidates, escrow steps and the activity log of one bounty |
 | `#/disputes` | Counterexamples, upheld and rejected |
 | `#/leaderboard/challengers`, `#/leaderboard/runners` | Rankings |
+| `#/devnet`, `#/devnet/<address>` | Bend escrow actions and on-chain bounty status |
 
 "Open a bounty" lets you pick a task by area (for example Billing or Sales) and
 tick which rules to lock. The choice does not change any account shown.
 
-## Connecting a real Solana wallet
+## Connecting a Solana wallet
 
-Not done. These are the options we looked at; none of them has been run here.
+Enable a Solana Wallet Standard extension in the same browser. Choose
+**Connect wallet**, select the extension and approve sharing the account.
+The dialog shows the public address and queries its balance at
+`https://api.devnet.solana.com`. Reopen the dialog or use **Refresh balance**
+after an airdrop. Reloading clears the app's connection state.
 
-- **`create-solana-dapp`** is the official generator. It creates a Next.js or
-  Vite project with a working connect button and an example Anchor call. Use it
-  to see a reference project outside this repository:
-  `npx create-solana-dapp@latest`.
-- **`@solana/wallet-adapter-react`** is the library that generator uses. It fits
-  the existing client in `poc/dev3pack/program/client/`, which uses
-  `@solana/web3.js` 1.x and Anchor: the adapter gives the wallet object Anchor
-  expects, and covers Phantom, Solflare and Backpack.
-- **`window.solana` straight from this HTML file** avoids a build step but only
-  covers Phantom.
+The marketplace prototype keeps its sample data. Open **Devnet** to use the
+separately deployed Bend escrow at
+`3FQMnB4LHxqPQPd53bpsUQo8gNgdZ9Ea8NjJ4CTA56cQ`. The checked-in
+`escrow.idl.json` defines its on-chain accounts and instructions.
 
-Proposed route: move this page to a Vite + React project with the wallet
-adapter and keep the current design.
+## Devnet approvals
 
-What that depends on:
+1. The buyer enters the two verifier public keys and signs **Sign and fund bounty**.
+   Save the public policy JSON and the bounty address.
+2. The author chooses the candidate and proof files, signs the public submission
+   manifest and approves the submit transaction. Save the submission JSON and address.
+3. Each verifier runs the pinned Bend checker on the exact artifacts and supplies
+   a public receipt JSON. A connected devnet wallet approves the transaction
+   registering both receipts.
+4. A connected devnet wallet approves the payout transaction. The escrow pays the
+   author recorded in the submission. The funder can separately refund an expired
+   bounty in the Open state.
 
-- The existing client signs with a keypair file (`client/attest.ts`). That works
-  for scripts, not for a browser page.
-- Real transactions need the program deployed on devnet, which Person B does by
-  hand. Until then a connected wallet could show its address and balance, and
-  the actions would stay simulated.
+Serve the source files as static assets. The page loads the
+`@solana/web3.js` 1.98.4 browser distribution from a versioned CDN URL
+with Subresource Integrity. The asset matches
+`package/lib/index.iife.min.js` from the official npm archive, with SHA-256
+`09cdbea951b2ed0e11bcbe3aeb1ee9f035f9fb51ed212aca645475ae82688cc3`.
+The webpage needs no build step or package installation.
+`demo-proof.json` contains the exact public candidate and proof from PR #23 for
+the guided demo. The client checks both digests before requesting a signature.
 
 ## Open questions
 
