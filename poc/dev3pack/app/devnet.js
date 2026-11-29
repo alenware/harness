@@ -2,6 +2,7 @@
 window.lawbountyDevnetReady = (async () => {
   "use strict";
   const api = await window.lawbountyEscrowReady;
+  const maxProofBytes = 128 * 1024;
   let pending = false;
   const explorer = (type, value) => "https://explorer.solana.com/" + type + "/" + encodeURIComponent(value) + "?cluster=devnet";
   const download = (name, value) => {
@@ -12,7 +13,7 @@ window.lawbountyDevnetReady = (async () => {
     setTimeout(() => URL.revokeObjectURL(link.href), 1000);
   };
   const rawFile = async (file, max) => {
-    if (!file || file.size > max) throw new Error("Select a file within the displayed size limit.");
+    if (!file || !file.size || file.size > max) throw new Error("Select a nonempty file within the displayed size limit.");
     return new Uint8Array(await file.arrayBuffer());
   };
   const amount = (value) => {
@@ -31,6 +32,27 @@ window.lawbountyDevnetReady = (async () => {
     if (!data) throw new Error(type + " is not confirmed on devnet.");
     return api.readAccount(type, data);
   };
+  function bountyAddress(value) {
+    const input = value.trim();
+    if (!input.startsWith("http")) return api.key(input).toBase58();
+    const url = new URL(input);
+    const match = /^#\/devnet\/([1-9A-HJ-NP-Za-km-z]+)(?:\?|$)/.exec(url.hash);
+    if (url.origin !== location.origin || !match) throw new Error("Paste a LawBounty Devnet bounty link or its address.");
+    return api.key(match[1]).toBase58();
+  }
+  async function readHandoff(file) {
+    const data = JSON.parse(new TextDecoder().decode(await rawFile(file, 360 * 1024)));
+    if (data?.format !== "lawbounty-bend-submission/v1" || data.network !== "devnet" || data.program !== api.id.toBase58()) {
+      throw new Error("Choose a LawBounty Bend submission package for this devnet program.");
+    }
+    const decode = (value) => {
+      if (typeof value !== "string" || value.length > Math.ceil(maxProofBytes / 3) * 4) throw new Error("Each Bend file must be at most 128 KiB.");
+      const bytes = Uint8Array.from(atob(value), (character) => character.charCodeAt(0));
+      if (!bytes.length || bytes.length > maxProofBytes) throw new Error("Each Bend file must contain between 1 byte and 128 KiB.");
+      return bytes;
+    };
+    return {bounty:bountyAddress(data.bounty), candidate:decode(data.candidate), proof:decode(data.proof)};
+  }
   const formMarkup = `
     <section class="page wrap devnet-page" aria-labelledby="devnet-title">
       <header class="page-head"><div>
@@ -49,20 +71,22 @@ window.lawbountyDevnetReady = (async () => {
         <div class="stat"><dt>Funder</dt><dd><a class="addr" data-live-funder target="_blank" rel="noopener noreferrer"></a></dd></div>
         <div class="stat"><dt>Deadline slot</dt><dd data-live-deadline></dd></div>
       </dl>
-      <div class="hx-layout">
+      <div class="hx-layout" data-live-workspace>
         <div>
           <form class="card" data-live-form="open">
             <div class="card-h"><h2>Open a bounty</h2></div>
             <div class="card-b devnet-body">
               <div class="devnet-fields">
                 <label class="field">Reward in devnet SOL <input name="reward" inputmode="decimal" value="0.02" required></label>
-                <label class="field">Deadline in slots from now <input name="slots" type="number" min="500" max="2000000" value="100000" required></label>
-                <label class="field">Laws digest <input class="mono" name="laws" required pattern="[a-f0-9]{64}" value="b5572f8a49ee78008b4eab9535615719b0f70a1d363988584a384404a1f9cf1b"></label>
-                <label class="field">Checker digest <input class="mono" name="checker" required pattern="[a-f0-9]{64}" value="2d82586b85ba5dd2a5fec3835a35b99b17057a84e022857e288a08d49517c711"></label>
+                <label class="field">Load a public verifier list <input name="verifierList" type="file" accept=".json"></label>
                 <label class="field">First verifier public key <input class="mono" name="verifierA" required></label>
                 <label class="field">Second verifier public key <input class="mono" name="verifierB" required></label>
-                <label class="field">Or load a public verifier list <input name="verifierList" type="file" accept=".json"></label>
               </div>
+              <details><summary>Advanced bounty settings</summary><div class="devnet-fields">
+                <label class="field">Deadline in slots from now <input name="slots" type="number" min="500" max="2000000" value="100000"></label>
+                <label class="field">Laws digest <input class="mono" name="laws" value="b5572f8a49ee78008b4eab9535615719b0f70a1d363988584a384404a1f9cf1b"></label>
+                <label class="field">Checker digest <input class="mono" name="checker" value="2d82586b85ba5dd2a5fec3835a35b99b17057a84e022857e288a08d49517c711"></label>
+              </div></details>
               <div class="devnet-actions"><button class="btn btn-pink">Sign and fund bounty</button></div>
             </div>
           </form>
@@ -70,10 +94,14 @@ window.lawbountyDevnetReady = (async () => {
             <div class="card-h"><h2>Submit the proof</h2></div>
             <div class="card-b devnet-body">
               <div class="devnet-fields">
-                <label class="field">CANDIDATE.bend <input name="candidate" type="file" accept=".bend" required></label>
-                <label class="field">PROOF.bend <input name="proof" type="file" accept=".bend" required></label>
+                <label class="field">Candidate file <input name="candidate" type="file" accept=".bend"></label>
+                <label class="field">Proof file <input name="proof" type="file" accept=".bend"></label>
               </div>
-              <p class="sub">Up to 128 KiB each. Approve the proof manifest, then the devnet transaction.</p>
+              <label class="field">Or use a submission package from your agent <input name="handoff" type="file" accept=".json"></label>
+              <p class="sub">Use two Bend files of up to 128 KiB each or one submission package. Your wallet will ask you to approve the proof manifest and the devnet transaction.</p>
+              <details><summary>Prepare a package as an agent</summary>
+                <p class="sub">Run <code>node prepare-submission.mjs &lt;bounty-link&gt; CANDIDATE.bend PROOF.bend submission-package.json</code>. <a href="./prepare-submission.mjs" download>Download the package generator</a></p>
+              </details>
               <div class="devnet-actions"><button class="btn btn-pink">Sign and submit proof</button></div>
             </div>
           </form>
@@ -81,9 +109,11 @@ window.lawbountyDevnetReady = (async () => {
             <div class="card-h"><h2>Record two verifier receipts</h2></div>
             <div class="card-b devnet-body">
               <div class="devnet-fields">
-                <label class="field">Submission address <input class="mono" name="submission" required></label>
                 <label class="field">Two public receipt JSON files <input name="receipts" type="file" accept=".json" multiple required></label>
               </div>
+              <details><summary>Use a specific submission address</summary>
+                <label class="field">Submission address <input class="mono" name="submission"></label>
+              </details>
               <div class="devnet-actions"><button class="btn btn-pink">Sign and register receipts</button></div>
             </div>
           </form>
@@ -99,7 +129,7 @@ window.lawbountyDevnetReady = (async () => {
           <form class="card" data-live-form="load">
             <div class="card-h"><h2>Bounty account</h2></div>
             <div class="card-b devnet-body">
-              <label class="field">Bounty address <input class="mono" name="bounty" required></label>
+              <label class="field">Bounty link or address <input class="mono" name="bounty" required></label>
               <button class="btn btn-line btn-block">Read devnet account</button>
               <div class="devnet-body" data-live-account-links hidden>
                 <a class="btn btn-line btn-block" data-live-bounty target="_blank" rel="noopener noreferrer">Bounty in Explorer</a>
@@ -130,9 +160,8 @@ window.lawbountyDevnetReady = (async () => {
         txLink.hidden = false;
       }
     }
-    const address = () => api.key(entry.value.trim()).toBase58();
-    async function showBounty() {
-      const account = address();
+    const address = () => bountyAddress(entry.value);
+    async function showBounty(account = address()) {
       const bounty = await get(account, "Bounty");
       const state = find("[data-live-state]");
       const colors = {Open:"blue", Verified:"teal", Paid:"green", Refunded:"grey"};
@@ -147,6 +176,14 @@ window.lawbountyDevnetReady = (async () => {
       find("[data-live-bounty]").href = explorer("address", account);
       find("[data-live-account-links]").hidden = false;
       find("[data-live-summary]").hidden = false;
+      if (!demo && !settlement) {
+        const closed = bounty.state === "Paid" || bounty.state === "Refunded";
+        form("open").hidden = true;
+        form("submit").hidden = bounty.state !== "Open";
+        form("record").hidden = bounty.state !== "Open";
+        find("[data-live-settle]").hidden = closed;
+        find("[data-live-workspace]").classList.toggle("hx-layout", !closed);
+      }
       return bounty;
     }
     function user() {
@@ -193,13 +230,28 @@ window.lawbountyDevnetReady = (async () => {
       download("bounty-policy.json", policy);
     }
     async function submit(form, demoProof) {
-      const session = user();
-      const bounty = await showBounty();
-      if (bounty.state !== "Open") throw new Error("This bounty is no longer accepting submissions.");
       const selected = new FormData(form);
+      const upload = selected.get("handoff");
+      const candidateFile = selected.get("candidate");
+      const proofFile = selected.get("proof");
+      if (upload?.size && (candidateFile?.size || proofFile?.size)) throw new Error("Choose the submission package or the two Bend files.");
+      const handoff = upload?.size ? await readHandoff(upload) : null;
+      const bountyAccount = entry.value.trim() ? address() : handoff?.bounty;
+      if (!bountyAccount) throw new Error("Open a bounty link or paste its address before submitting a proof.");
+      if (handoff && handoff.bounty !== bountyAccount) throw new Error("This submission package is for a different bounty.");
+      const session = user();
+      const bounty = await showBounty(bountyAccount);
+      if (bounty.state !== "Open" || BigInt(await api.rpc.getSlot()) >= bounty.deadline_slot) {
+        throw new Error("This bounty is no longer accepting submissions.");
+      }
+      const policy = api.structurePolicy(bounty);
+      if (await api.policyDigest(policy) !== bounty.policy_digest) throw new Error("The public policy does not reproduce this account's digest.");
+      entry.value = bountyAccount;
+      shareAddress(bountyAccount);
       const author = session.account.address;
-      const record = {author, candidate_digest: await api.hash(demoProof?.candidate ?? await rawFile(selected.get("candidate"), 131072)),
-        proof_digest: await api.hash(demoProof?.proof ?? await rawFile(selected.get("proof"), 131072))};
+      const bundle = demoProof ?? handoff;
+      const record = {author, candidate_digest: await api.hash(bundle?.candidate ?? await rawFile(candidateFile, maxProofBytes)),
+        proof_digest: await api.hash(bundle?.proof ?? await rawFile(proofFile, maxProofBytes))};
       if (demoProof && (record.candidate_digest !== "cd28d4f3a29529cfca1e142b05f3931508fb0bffd334df802b34908b58c53e2b" ||
           record.proof_digest !== "181f12b1c9ba6d558f784f5416ad707964c7b3db9ccc287357eae8387948ed7c")) {
         throw new Error("The bundled Bend proof does not match the agreed example.");
@@ -213,52 +265,88 @@ window.lawbountyDevnetReady = (async () => {
       const [signed] = await feature.signMessage({account:session.account, message});
       const key = await crypto.subtle.importKey("raw", api.key(author).toBytes(), "Ed25519", false, ["verify"]);
       if (!await crypto.subtle.verify("Ed25519", key, signed.signature, message)) throw new Error("Wallet signed a different proof manifest.");
-      const bountyAddress = address();
       const candidate = api.unhex(record.candidate_digest);
       const proof = api.unhex(record.proof_digest);
-      const submission = api.pda("submission", api.key(bountyAddress).toBytes(), api.key(author).toBytes(), candidate, proof);
-      submissionEntry.value = submission;
+      const submission = api.pda("submission", api.key(bountyAccount).toBytes(), api.key(author).toBytes(), candidate, proof);
       if (!await api.rpc.getAccountInfo(api.key(submission))) {
-        await send(session, [api.ix("submit", {author, bounty:bountyAddress, submission},
+        await send(session, [api.ix("submit", {author, bounty:bountyAccount, submission},
           {candidate_digest:candidate, proof_digest:proof})]);
       } else { status("Submission already exists on devnet."); }
       await get(submission, "Submission");
       download("submission.json", {author:api.spki(author), candidateDigest:record.candidate_digest,
         proofDigest:record.proof_digest, signature:api.base64(signed.signature)});
     }
-    async function selectedSubmission() {
-      const submission = api.key(submissionEntry.value.trim()).toBase58();
+    async function selectedSubmission(bountyAccount, bounty, receiptDigest) {
+      let submission = submissionEntry.value.trim();
+      if (!submission) {
+        const matches = [];
+        const accounts = await api.rpc.getProgramAccounts(api.id, {filters:[{dataSize:137}, {memcmp:{offset:8,bytes:bountyAccount}}]});
+        for (const {pubkey, account} of accounts) {
+          const record = api.readAccount("Submission", account);
+          if (record.bounty !== bountyAccount) continue;
+          if (receiptDigest ? await api.hash(api.submissionMessage(bounty.policy_digest, record)) === receiptDigest : record.verified) {
+            matches.push(pubkey.toBase58());
+          }
+        }
+        if (matches.length !== 1) throw new Error("A single matching submission could not be found. Use a specific submission address.");
+        submission = matches[0];
+      }
+      submission = api.key(submission).toBase58();
       const entry = await get(submission, "Submission");
-      if (entry.bounty !== address()) throw new Error("The submission belongs to a different bounty.");
+      if (entry.bounty !== bountyAccount) throw new Error("The submission belongs to a different bounty.");
       return {submission, entry};
     }
     async function record(form) {
       const session = user();
-      const bounty = await showBounty();
-      const {submission, entry} = await selectedSubmission();
+      const bountyAccount = address();
+      const bounty = await showBounty(bountyAccount);
       const files = [...form.elements.receipts.files];
       if (files.length !== 2) throw new Error("Select two receipt files.");
       const receipts = await Promise.all(files.map(async (file) => JSON.parse(new TextDecoder().decode(await rawFile(file, 16384)))));
+      const digest = receipts[0]?.submissionDigest;
+      if (typeof digest !== "string" || !/^[a-f0-9]{64}$/.test(digest) || receipts[1]?.submissionDigest !== digest) {
+        throw new Error("Both receipts must refer to the same submission.");
+      }
+      const {submission, entry} = await selectedSubmission(bountyAccount, bounty, digest);
       const native = await api.receiptInstruction(bounty, entry, receipts);
-      await send(session, [native, api.ix("record_verification", {bounty:address(), submission})]);
-      await showBounty();
+      await send(session, [native, api.ix("record_verification", {bounty:bountyAccount, submission})]);
+      await showBounty(bountyAccount);
     }
     async function settle(refund) {
       const session = user();
-      const bounty = await showBounty();
+      const bountyAccount = address();
+      const bounty = await showBounty(bountyAccount);
       if (refund) {
         if (bounty.funder !== session.account.address || bounty.state !== "Open" || BigInt(await api.rpc.getSlot()) < bounty.deadline_slot) {
           throw new Error("Only the funder can refund an expired unverified bounty.");
         }
-        await send(session, [api.ix("refund", {bounty:address(), funder:bounty.funder})]);
+        await send(session, [api.ix("refund", {bounty:bountyAccount, funder:bounty.funder})]);
       } else {
-        const {submission, entry} = await selectedSubmission();
-        if (bounty.state !== "Verified" || !entry.verified) throw new Error("Register the two valid receipts before payout.");
-        await send(session, [api.ix("finalize_and_pay", {bounty:address(), submission, author:entry.author})]);
+        if (bounty.state !== "Verified") throw new Error("Register the two valid receipts before payout.");
+        const {submission, entry} = await selectedSubmission(bountyAccount, bounty);
+        if (!entry.verified) throw new Error("Choose the verified submission before payout.");
+        await send(session, [api.ix("finalize_and_pay", {bounty:bountyAccount, submission, author:entry.author})]);
       }
-      await showBounty();
+      await showBounty(bountyAccount);
     }
-    const actions = {open, submit, record, load:async () => { await showBounty(); shareAddress(address()); status("Bounty loaded from devnet."); }};
+    const actions = {open, submit, record, load:async () => {
+      const account = address();
+      await showBounty(account);
+      entry.value = account;
+      submissionEntry.value = "";
+      shareAddress(account);
+      status("Bounty loaded from devnet.");
+    }};
+    find('[name="handoff"]').addEventListener("change", (event) => run(async () => {
+      const file = event.target.files[0];
+      if (!file) return;
+      const {bounty:account} = await readHandoff(file);
+      if (entry.value.trim() && address() !== account) throw new Error("This submission package is for a different bounty.");
+      const bounty = await showBounty(account);
+      entry.value = account;
+      shareAddress(account);
+      status(bounty.state === "Open" ? "Submission package loaded. Review the bounty before you sign." : "This bounty is no longer accepting submissions.");
+    }));
     find('[name="verifierList"]').addEventListener("change", (event) => run(async () => {
       const data = JSON.parse(new TextDecoder().decode(await rawFile(event.target.files[0], 4096)));
       if (!Array.isArray(data.verifiers) || data.verifiers.length !== 2) throw new Error("Choose a file with two public verifier keys.");
@@ -297,14 +385,15 @@ window.lawbountyDevnetReady = (async () => {
           const session = user();
           const data = JSON.parse(atob(settlement));
           submissionEntry.value = data.submission;
-          const {submission, entry} = await selectedSubmission();
-          const bounty = await showBounty();
+          const bountyAccount = address();
+          const bounty = await showBounty(bountyAccount);
+          const {submission, entry} = await selectedSubmission(bountyAccount, bounty);
           if (bounty.state === "Paid") { button.disabled = true; status("The author has already been paid."); return; }
           if (bounty.state !== "Open") throw new Error("This bounty cannot accept the guided payout.");
           const native = await api.receiptInstruction(bounty, entry, data.receipts);
-          await send(session, [native, api.ix("record_verification", {bounty:address(), submission}),
-            api.ix("finalize_and_pay", {bounty:address(), submission, author:entry.author})]);
-          await showBounty();
+          await send(session, [native, api.ix("record_verification", {bounty:bountyAccount, submission}),
+            api.ix("finalize_and_pay", {bounty:bountyAccount, submission, author:entry.author})]);
+          await showBounty(bountyAccount);
           button.disabled = true;
         }));
       } else {

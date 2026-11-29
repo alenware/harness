@@ -46,14 +46,33 @@ separately deployed Bend escrow at
 
 1. The buyer enters the two verifier public keys and signs **Sign and fund bounty**.
    Save the public policy JSON and the bounty address.
-2. The author chooses the candidate and proof files, signs the public submission
-   manifest and approves the submit transaction. Save the submission JSON and address.
+2. The author opens a bounty link and uploads the candidate and proof. LawBounty
+   reads the policy from the escrow, hashes the files and derives the submission
+   address from the connected wallet. The author approves the manifest and the
+   devnet transaction. Give the verifiers the resulting `submission.json`, the
+   original Bend files, and the policy from **Download public policy**.
 3. Each verifier runs the pinned Bend checker on the exact artifacts and supplies
    a public receipt JSON. A connected devnet wallet approves the transaction
-   registering both receipts.
+   registering both receipts. The receipt digest identifies the submission.
 4. A connected devnet wallet approves the payout transaction. The escrow pays the
    author recorded in the submission. The funder can separately refund an expired
    bounty in the Open state.
+
+## Preparing a submission for someone else to sign
+
+An agent needs the Devnet bounty link, the authored `CANDIDATE.bend` and its
+`PROOF.bend`. Run from the repository root:
+
+```bash
+node poc/dev3pack/app/prepare-submission.mjs '<bounty-link>' CANDIDATE.bend PROOF.bend submission-package.json
+```
+
+The package uses format `lawbounty-bend-submission/v1`. It contains `network`,
+`program`, `bounty`, and base64 `candidate` and `proof` fields. Keep the exact
+artifact bytes for the verifiers. The package contains only public submission
+data. Upload it under **Submit the proof**. The browser checks the bounty and
+derives the hashes and author identity before requesting wallet approval. The
+signed `submission.json` it downloads is a separate file for the verifiers.
 
 Serve the source files as static assets. The page loads the
 `@solana/web3.js` 1.98.4 browser distribution from a versioned CDN URL
