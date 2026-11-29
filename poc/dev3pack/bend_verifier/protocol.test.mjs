@@ -41,6 +41,14 @@ test('policy, exact artifact bytes and author signature are checked before Bend'
   assert.throws(() => replay({ ...policy, network: 'another-network' }, bundle, checker), /Invalid author signature/);
 });
 
+test('the bounty policy binds the specification filename even when the bytes match', () => {
+  const { policy, bundle, checker } = example();
+  const { 'DOMAIN.bend': specification, ...modules } = bundle.artifacts;
+  const artifacts = { 'SPEC.bend': specification, ...modules };
+  assert.notEqual(lawsDigest(artifacts), policy.lawsDigest);
+  assert.throws(() => replay(policy, { ...bundle, artifacts }, checker), /Laws or checker do not match/);
+});
+
 test('a rejected proof and an unauthorized signer produce no receipt', () => {
   const { policy, bundle, checker, author, verifier } = example();
   checker.check = () => 'SOME PROOFS FAIL';
@@ -63,6 +71,12 @@ test('bundle reader loads exact bytes and refuses a file over the configured lim
     assert.deepEqual(loadBundle(dir), bundle);
     assert.equal(readSigningKey(join(dir, 'ephemeral.pem')).asymmetricKeyType, 'ed25519');
     assert.throws(() => readRegular(join(dir, 'PROOF.bend'), 1), /size limit/);
+    const { 'DOMAIN.bend': specification, ...modules } = bundle.artifacts;
+    write('SPEC.bend', specification);
+    assert.throws(() => loadBundle(dir), /exactly one specification module/);
+    unlinkSync(join(dir, 'DOMAIN.bend'));
+    names.splice(names.indexOf('DOMAIN.bend'), 1);
+    assert.deepEqual(loadBundle(dir), { ...bundle, artifacts: { 'SPEC.bend': specification, ...modules } });
   } finally {
     for (const name of names) unlinkSync(join(dir, name));
     rmdirSync(dir);
