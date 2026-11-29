@@ -19,6 +19,7 @@ const BOUNTY_ID: [u8; 32] = [1; 32];
 const PAYOUT: u64 = 2_000_000_000;
 const DEADLINE: u64 = 500;
 const ELF: &[u8] = include_bytes!("../target/deploy/speed_limiter_escrow.so");
+type VerifierSignature = (Pubkey, [u8; 64]);
 
 struct Scenario {
     svm: LiteSVM,
@@ -26,6 +27,7 @@ struct Scenario {
     author: Keypair,
     relayer: Keypair,
     verifier: Pubkey,
+    second_signature: VerifierSignature,
     bounty: Pubkey,
     submission: Pubkey,
     receipt: ReceiptMessage,
@@ -37,6 +39,19 @@ impl Scenario {
         author: Keypair,
         verifier: Pubkey,
         receipt: ReceiptMessage,
+    ) -> Self {
+        let second = Keypair::new();
+        let message = receipt.signing_bytes().unwrap();
+        let signature = (second.pubkey(), second.sign_message(&message).into());
+        Self::open_with_second_signature(funder, author, verifier, receipt, signature)
+    }
+
+    fn open_with_second_signature(
+        funder: Keypair,
+        author: Keypair,
+        verifier: Pubkey,
+        receipt: ReceiptMessage,
+        second_signature: VerifierSignature,
     ) -> Self {
         let mut svm = LiteSVM::new();
         assert!(
@@ -66,7 +81,8 @@ impl Scenario {
                     policy_digest: receipt.policy_digest,
                     law_digest: receipt.law_digest,
                     checker_digest: receipt.checker_digest,
-                    verifier,
+                    verifiers: [verifier, second_signature.0],
+                    threshold: 2,
                     deadline_slot: receipt.deadline_slot,
                     amount: PAYOUT,
                 },
@@ -92,6 +108,7 @@ impl Scenario {
             author,
             relayer,
             verifier,
+            second_signature,
             bounty,
             submission,
             receipt,
@@ -105,7 +122,7 @@ impl Scenario {
         signature: [u8; 64],
         message: &[u8],
     ) -> Result<String, String> {
-        let verify = ed25519(&[(verifier, signature)], message);
+        let verify = ed25519(&[self.second_signature, (verifier, signature)], message);
         let record = self.record_instruction(submission);
         send(&mut self.svm, &self.relayer, vec![verify, record])
     }
@@ -177,7 +194,7 @@ fn escrow(data: impl InstructionData, accounts: impl ToAccountMetas) -> Instruct
     )
 }
 
-fn ed25519(signatures: &[(Pubkey, [u8; 64])], message: &[u8]) -> Instruction {
+fn ed25519(signatures: &[VerifierSignature], message: &[u8]) -> Instruction {
     let count = signatures.len() as u16;
     let header_size = 2 + 14 * count;
     let message_offset = header_size + 96 * count;
@@ -326,9 +343,26 @@ fn assert_payout(
     );
     let record = demo.record_instruction(original);
     rejected(
-        send(&mut demo.svm, &demo.relayer, vec![record]),
+        send(&mut demo.svm, &demo.relayer, vec![record.clone()]),
         EscrowError::MissingEd25519Instruction,
     );
+    let signed = (verifier, signature);
+    let outsider = Keypair::new();
+    let unauthorized = (outsider.pubkey(), outsider.sign_message(message).into());
+    for (signatures, error) in [
+        (&[signed][..], EscrowError::InvalidEd25519Instruction),
+        (&[signed, unauthorized][..], EscrowError::WrongVerifier),
+        (&[signed, signed][..], EscrowError::DuplicateVerifier),
+    ] {
+        let verify = ed25519(signatures, message);
+        rejected(
+            send(&mut demo.svm, &demo.relayer, vec![verify, record.clone()]),
+            error,
+        );
+        assert!(demo.state() == BountyState::Open);
+        assert_eq!(demo.balances(), locked);
+    }
+    println!("THRESHOLD CHECKS       rejected single, unauthorized, and duplicate signers");
     for target in [swapped, other_author, revised_proof] {
         rejected(
             demo.record(target, verifier, signature, message),
@@ -344,6 +378,7 @@ fn assert_payout(
     assert_eq!(demo.balances(), locked);
 
     assert_ne!(demo.relayer.pubkey(), verifier);
+    assert_ne!(demo.relayer.pubkey(), demo.second_signature.0);
     let record_signature = demo
         .record(original, verifier, signature, message)
         .expect("permissionless receipt relay");
@@ -398,7 +433,7 @@ fn settlement_checks_native_ed25519_and_binds_the_exact_submission() {
 }
 
 #[test]
-fn record_requires_one_local_signature_immediately_before_it() {
+fn record_requires_two_local_signatures_immediately_before_it() {
     let funder = Keypair::new();
     let author = Keypair::new();
     let verifier = Keypair::new();
@@ -422,12 +457,12 @@ fn record_requires_one_local_signature_immediately_before_it() {
             &demo.relayer,
             vec![two_signatures, record.clone()],
         ),
-        EscrowError::InvalidEd25519Instruction,
+        EscrowError::WrongVerifier,
     );
 
-    let canonical = ed25519(&[signed], &message);
+    let canonical = ed25519(&[signed, demo.second_signature], &message);
     // An explicit index of zero still points to this precompile instruction.
-    for index_offset in [4, 8, 14] {
+    for index_offset in [4, 8, 14, 18, 22, 28] {
         let mut explicit_index = canonical.clone();
         explicit_index.data[index_offset..index_offset + 2].copy_from_slice(&0u16.to_le_bytes());
         rejected(
@@ -535,7 +570,11 @@ fn pay_bend_verified_submission() {
         author.pubkey().to_bytes(),
         orchestration_value("BEND_ESCROW_AUTHOR")
     );
-    let verifier = Pubkey::new_from_array(orchestration_value("BEND_ESCROW_VERIFIER"));
+    let verifier = Pubkey::new_from_array(orchestration_value("BEND_ESCROW_VERIFIER_1"));
+    let second_signature = (
+        Pubkey::new_from_array(orchestration_value("BEND_ESCROW_VERIFIER_2")),
+        orchestration_value("BEND_ESCROW_ED25519_SIGNATURE_2"),
+    );
     let receipt = ReceiptMessage {
         program,
         funder: funder.pubkey(),
@@ -562,10 +601,11 @@ fn pay_bend_verified_submission() {
         "JavaScript and Borsh must produce identical receipt bytes"
     );
     println!("BEND AUTHOR {} | VERIFIER {}", author.pubkey(), verifier);
-    let demo = Scenario::open_and_submit(funder, author, verifier, receipt);
+    let demo =
+        Scenario::open_with_second_signature(funder, author, verifier, receipt, second_signature);
     assert_payout(
         demo,
-        orchestration_value("BEND_ESCROW_ED25519_SIGNATURE"),
+        orchestration_value("BEND_ESCROW_ED25519_SIGNATURE_1"),
         &rust_message,
         orchestration_value("BEND_ESCROW_REJECTED_CANDIDATE"),
     );
