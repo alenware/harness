@@ -75,22 +75,11 @@ impl Scenario {
         send(
             &mut svm,
             &funder,
-            vec![escrow(
-                instruction::Open {
-                    bounty_id: receipt.bounty_id,
-                    policy_digest: receipt.policy_digest,
-                    law_digest: receipt.law_digest,
-                    checker_digest: receipt.checker_digest,
-                    verifiers: [verifier, second_signature.0],
-                    threshold: 2,
-                    deadline_slot: receipt.deadline_slot,
-                    amount: PAYOUT,
-                },
-                accounts::Open {
-                    bounty,
-                    funder: funder.pubkey(),
-                    system_program: system_program::ID,
-                },
+            vec![open_bounty(
+                bounty,
+                &receipt,
+                [verifier, second_signature.0],
+                2,
             )],
         )
         .expect("open bounty");
@@ -194,6 +183,31 @@ fn escrow(data: impl InstructionData, accounts: impl ToAccountMetas) -> Instruct
     )
 }
 
+fn open_bounty(
+    bounty: Pubkey,
+    receipt: &ReceiptMessage,
+    verifiers: [Pubkey; 2],
+    threshold: u8,
+) -> Instruction {
+    escrow(
+        instruction::Open {
+            bounty_id: receipt.bounty_id,
+            policy_digest: receipt.policy_digest,
+            law_digest: receipt.law_digest,
+            checker_digest: receipt.checker_digest,
+            verifiers,
+            threshold,
+            deadline_slot: receipt.deadline_slot,
+            amount: PAYOUT,
+        },
+        accounts::Open {
+            bounty,
+            funder: receipt.funder,
+            system_program: system_program::ID,
+        },
+    )
+}
+
 fn ed25519(signatures: &[VerifierSignature], message: &[u8]) -> Instruction {
     let count = signatures.len() as u16;
     let header_size = 2 + 14 * count;
@@ -274,7 +288,7 @@ fn send(
     svm.expire_blockhash();
     result
         .map(|_| signature)
-        .map_err(|failure| format!("{:?}", failure.err))
+        .map_err(|failure| format!("{:?}\n{}", failure.err, failure.meta.logs.join("\n")))
 }
 
 fn rejected(outcome: Result<String, String>, expected: EscrowError) {
@@ -353,6 +367,10 @@ fn assert_payout(
         (&[signed][..], EscrowError::InvalidEd25519Instruction),
         (&[signed, unauthorized][..], EscrowError::WrongVerifier),
         (&[signed, signed][..], EscrowError::DuplicateVerifier),
+        (
+            &[signed, demo.second_signature, unauthorized][..],
+            EscrowError::InvalidEd25519Instruction,
+        ),
     ] {
         let verify = ed25519(signatures, message);
         rejected(
@@ -362,7 +380,7 @@ fn assert_payout(
         assert!(demo.state() == BountyState::Open);
         assert_eq!(demo.balances(), locked);
     }
-    println!("THRESHOLD CHECKS       rejected single, unauthorized, and duplicate signers");
+    println!("THRESHOLD CHECKS       rejected one signature, three signatures, unauthorized and duplicate signers");
     for target in [swapped, other_author, revised_proof] {
         rejected(
             demo.record(target, verifier, signature, message),
@@ -408,6 +426,61 @@ fn assert_payout(
     rejected(demo.claim(original, author), EscrowError::AlreadyPaid);
     assert_eq!(demo.balances(), paid);
     println!("REPLAYED CLAIM         rejected; escrow and author balances unchanged");
+}
+
+#[test]
+fn open_rejects_duplicate_verifiers_and_non_two_thresholds() {
+    let funder = Keypair::new();
+    let author = Keypair::new();
+    let first = Keypair::new().pubkey();
+    let second = Keypair::new().pubkey();
+    let receipt = synthetic(&funder, &author);
+    let mut svm = LiteSVM::new();
+    svm.add_program(receipt.program, ELF).unwrap();
+    svm.airdrop(&receipt.funder, 10_000_000_000).unwrap();
+    let (bounty, _) = Pubkey::find_program_address(
+        &[b"bounty", receipt.funder.as_ref(), &receipt.bounty_id],
+        &receipt.program,
+    );
+    for (verifiers, threshold) in [
+        ([first, first], 2),
+        ([first, second], 1),
+        ([first, second], 3),
+    ] {
+        rejected(
+            send(
+                &mut svm,
+                &funder,
+                vec![open_bounty(bounty, &receipt, verifiers, threshold)],
+            ),
+            EscrowError::InvalidVerifierPolicy,
+        );
+        assert!(svm.get_account(&bounty).is_none());
+    }
+}
+
+#[test]
+fn settlement_accepts_signatures_in_policy_order() {
+    let funder = Keypair::new();
+    let author = Keypair::new();
+    let author_key = author.pubkey();
+    let verifier = Keypair::new();
+    let receipt = synthetic(&funder, &author);
+    let message = receipt.signing_bytes().unwrap();
+    let signed = (verifier.pubkey(), verifier.sign_message(&message).into());
+    let mut demo = Scenario::open_and_submit(funder, author, verifier.pubkey(), receipt);
+    let locked = demo.balances();
+    let verify = ed25519(&[signed, demo.second_signature], &message);
+    let record = demo.record_instruction(demo.submission);
+    send(&mut demo.svm, &demo.relayer, vec![verify, record]).unwrap();
+    assert!(demo.state() == BountyState::Verified);
+    demo.claim(demo.submission, author_key).unwrap();
+    assert_eq!(demo.balances(), (locked.0 - PAYOUT, locked.1 + PAYOUT));
+    rejected(
+        demo.claim(demo.submission, author_key),
+        EscrowError::AlreadyPaid,
+    );
+    assert_eq!(demo.balances(), (locked.0 - PAYOUT, locked.1 + PAYOUT));
 }
 
 #[test]

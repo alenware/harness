@@ -77,6 +77,19 @@ test('attest CLI requires sandbox execution even for a trusted replay bundle', (
   assert.match(result.stderr, /Usage:.*--bubblewrap/);
 });
 
+test('replay CLI requires exactly two files if it is asked to verify receipts', () => {
+  const cli = fileURLToPath(new URL('verify.mjs', import.meta.url));
+  for (const paths of [['first.json'], ['first.json', 'second.json', 'third.json']]) {
+    const result = spawnSync(process.execPath, [
+      cli, 'replay', '--policy', 'policy.json', '--bundle', 'bundle',
+      '--bend', 'bend', '--bendtt', 'bendtt', '--trusted-local-fixtures',
+      ...paths.flatMap((path) => ['--receipt', path]),
+    ], { encoding: 'utf8' });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /exactly two --receipt files/);
+  }
+});
+
 test('bundle reader loads exact bytes and refuses a file over the configured limit', () => {
   const { bundle, verifier } = example();
   const dir = mkdtempSync(join(tmpdir(), 'harness-bundle-test-'));

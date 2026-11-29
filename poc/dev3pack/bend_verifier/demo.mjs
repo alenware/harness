@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { generateKeyPairSync, randomBytes } from 'node:crypto';
-import { mkdirSync, readdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -60,24 +60,42 @@ function writeJson(path, value) {
 writeJson(join(bundleDir, 'submission.json'), bundle.submission);
 const policyFile = join(out, 'bounty-policy.json');
 const receiptFile = join(out, 'receipt.json');
+const secondReceiptFile = join(out, 'receipt-2.json');
 writeJson(policyFile, policy);
 writeJson(receiptFile, receipts[0]);
-writeJson(join(out, 'receipt-2.json'), receipts[1]);
+writeJson(secondReceiptFile, receipts[1]);
 
-const args = ['replay', '--policy', policyFile, '--bundle', bundleDir, '--receipt', receiptFile,
+const args = ['replay', '--policy', policyFile, '--bundle', bundleDir,
   '--bend', checkerOptions.bend, '--bendtt', checkerOptions.bendtt, '--trusted-local-fixtures'];
 if (checkerOptions.bendEntry) args.push('--bend-entry', checkerOptions.bendEntry);
-function runReplay() {
-  const result = spawnSync(process.execPath, [join(root, 'verify.mjs'), ...args], { encoding: 'utf8', timeout: 120_000 });
+function runReplay(...paths) {
+  const receiptArgs = paths.flatMap((path) => ['--receipt', path]);
+  return spawnSync(process.execPath, [join(root, 'verify.mjs'), ...args, ...receiptArgs], { encoding: 'utf8', timeout: 120_000 });
+}
+const forward = runReplay(receiptFile, secondReceiptFile);
+const reversed = runReplay(secondReceiptFile, receiptFile);
+for (const result of [runReplay(), forward, reversed]) {
   assert.equal(result.status, 0, result.error?.message ?? result.stderr);
   assert.deepEqual(JSON.parse(result.stdout), checked);
-  return result.stdout;
 }
-assert.equal(runReplay(), runReplay(), 'Separate keyless replay processes must agree byte for byte');
+assert.equal(forward.stdout, reversed.stdout, 'Receipt order must not change the replay result');
+const duplicate = runReplay(receiptFile, receiptFile);
+assert.equal(duplicate.status, 1);
+assert.match(duplicate.stderr, /two distinct verifiers/);
+const invalidReceiptFile = join(out, 'receipt-invalid.json');
+writeJson(invalidReceiptFile, { ...receipts[1], signature: receipts[0].signature });
+try {
+  const invalid = runReplay(receiptFile, invalidReceiptFile);
+  assert.equal(invalid.status, 1);
+  assert.match(invalid.stderr, /Receipt does not match/);
+} finally {
+  unlinkSync(invalidReceiptFile);
+}
+console.log('CLI RECEIPTS          accepted both orders and rejected duplicate and invalid signatures');
 
 const evidence = {
   policy, submission: bundle.submission, receipts, checked,
-  replay: 'Two independent CLI processes returned the same verdict and digests without a signing key.',
+  replay: 'The CLI verified both receipts in either order without a signing key and rejected a duplicate signer.',
   rejected: ['different candidate bytes', 'signed but invalid candidate proof', 'wrong verifier key'],
   rejectedCandidateDigest: rejected.submission.candidateDigest,
 };
@@ -113,4 +131,4 @@ if (values['litesvm-test']) {
   console.log(log);
 }
 writeJson(join(out, 'evidence.json'), evidence);
-console.log(`Exact signed delivery ${checked.submissionDigest} replayed twice. Evidence: ${out}`);
+console.log(`Exact signed delivery ${checked.submissionDigest} replayed with both receipt orders. Evidence: ${out}`);
