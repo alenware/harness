@@ -1,7 +1,8 @@
 use {
     anchor_lang::solana_program::instruction::{AccountMeta, Instruction},
     dispute_compute_probe::{
-        DISPUTE_ID, INLINE_ORACLE, INLINE_PLANTED, ORACLE_ID, PLANTED_ID, VIA_CPI,
+        DISPUTE_ID, INLINE_ORACLE, INLINE_PLANTED, ORACLE_ID, PLANTED_ID, SHORT_ID, SILENT_ID,
+        VIA_CPI,
     },
     litesvm::LiteSVM,
     solana_compute_budget_interface::ComputeBudgetInstruction,
@@ -24,7 +25,7 @@ const WITNESS: [u8; 20] = [
 fn measure_dispute_compute() {
     let mut svm = LiteSVM::new();
     let binary = include_bytes!("../../../target/deploy/dispute_compute_probe.so");
-    for program_id in [DISPUTE_ID, PLANTED_ID, ORACLE_ID] {
+    for program_id in [DISPUTE_ID, PLANTED_ID, ORACLE_ID, SILENT_ID, SHORT_ID] {
         svm.add_program(program_id, binary).unwrap();
     }
     let payer = Keypair::new();
@@ -32,11 +33,16 @@ fn measure_dispute_compute() {
 
     let planted_result = [2, 0, 1, 0, 0, 0];
     let oracle_result = [1, 0, 255, 255, 255, 255];
+    // CONTRACT.md sections 3 and 7: malformed output is rejected, which violates the rule
+    // on a valid input.
+    let malformed_result = [2, 1, 0, 0, 0, 0];
     let cases = [
         ("inline planted", INLINE_PLANTED, None, planted_result),
         ("inline oracle", INLINE_ORACLE, None, oracle_result),
         ("CPI planted", VIA_CPI, Some(PLANTED_ID), planted_result),
         ("CPI oracle", VIA_CPI, Some(ORACLE_ID), oracle_result),
+        ("CPI no return data", VIA_CPI, Some(SILENT_ID), malformed_result),
+        ("CPI short return data", VIA_CPI, Some(SHORT_ID), malformed_result),
     ];
     for (name, mode, candidate, expected_result) in cases {
         let accounts = candidate

@@ -1,5 +1,5 @@
 //! Phase 0 fixture for measuring a speed-limiter dispute with and without CPI.
-//! LiteSVM loads this binary under three IDs so both paths use the same logic.
+//! LiteSVM loads this binary under several IDs so both paths use the same logic.
 
 use anchor_lang::{
     prelude::{AccountInfo, ProgramError, Pubkey},
@@ -15,6 +15,13 @@ entrypoint!(process_instruction);
 pub const DISPUTE_ID: Pubkey = Pubkey::new_from_array([41; 32]);
 pub const PLANTED_ID: Pubkey = Pubkey::new_from_array([42; 32]);
 pub const ORACLE_ID: Pubkey = Pubkey::new_from_array([43; 32]);
+/// Malformed candidates: one sets no return data, one sets 3 bytes.
+pub const SILENT_ID: Pubkey = Pubkey::new_from_array([44; 32]);
+pub const SHORT_ID: Pubkey = Pubkey::new_from_array([45; 32]);
+const CANDIDATES: [Pubkey; 4] = [PLANTED_ID, ORACLE_ID, SILENT_ID, SHORT_ID];
+
+/// CONTRACT.md section 3: `tag` 1 (rejected) with value 0.
+pub const REJECTED: [u8; 5] = [1, 0, 0, 0, 0];
 
 pub const INLINE_PLANTED: u8 = 0;
 pub const INLINE_ORACLE: u8 = 1;
@@ -25,8 +32,17 @@ fn process_instruction(
     accounts: &[AccountInfo],
     data: &[u8],
 ) -> ProgramResult {
+    if *program_id == SILENT_ID {
+        return Ok(());
+    }
+    if *program_id == SHORT_ID {
+        set_return_data(&[0, 0, 0]);
+        return Ok(());
+    }
     if *program_id == PLANTED_ID || *program_id == ORACLE_ID {
-        let output = limit_speed(decode_input(data)?, *program_id == PLANTED_ID);
+        // CONTRACT.md section 3: a wrong input length is rejected, not an abort.
+        let output = decode_input(data)
+            .map_or(REJECTED, |speeds| limit_speed(speeds, *program_id == PLANTED_ID));
         set_return_data(&output);
         return Ok(());
     }
@@ -56,18 +72,25 @@ fn process_instruction(
 }
 
 fn call_candidate(candidate: &AccountInfo, input: &[u8]) -> Result<[u8; 5], ProgramError> {
-    if !candidate.executable || (*candidate.key != PLANTED_ID && *candidate.key != ORACLE_ID) {
+    if !candidate.executable || !CANDIDATES.contains(candidate.key) {
         return Err(ProgramError::IncorrectProgramId);
     }
     let instruction = Instruction::new_with_bytes(*candidate.key, input, vec![]);
     invoke(&instruction, core::slice::from_ref(candidate))?;
-    let (program_id, output) = get_return_data().ok_or(ProgramError::InvalidAccountData)?;
-    if program_id != *candidate.key {
-        return Err(ProgramError::IncorrectProgramId);
+    // CONTRACT.md section 7: return data missing or set by another program is malformed output.
+    Ok(match get_return_data() {
+        Some((program_id, output)) if program_id == *candidate.key => normalize_output(&output),
+        _ => REJECTED,
+    })
+}
+
+/// CONTRACT.md section 3: wrong length, `tag` above 1, or `tag` 1 with a non-zero value
+/// counts as rejected.
+pub fn normalize_output(output: &[u8]) -> [u8; 5] {
+    match <[u8; 5]>::try_from(output) {
+        Ok(result @ [0, ..]) => result,
+        _ => REJECTED,
     }
-    output
-        .try_into()
-        .map_err(|_| ProgramError::InvalidAccountData)
 }
 
 fn decode_input(input: &[u8]) -> Result<[i64; 4], ProgramError> {
@@ -91,7 +114,7 @@ fn valid_input([current, _, max_speed, max_step]: [i64; 4]) -> bool {
 
 fn limit_speed(speeds: [i64; 4], planted: bool) -> [u8; 5] {
     if !valid_input(speeds) {
-        return [1, 0, 0, 0, 0];
+        return REJECTED;
     }
 
     let [current, target, max_speed, max_step] = speeds;
@@ -120,4 +143,27 @@ fn rule_outcome(speeds: [i64; 4], [tag, b0, b1, b2, b3]: [u8; 5]) -> u8 {
     } else {
         1
     } // Violated or Holds
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{normalize_output, REJECTED};
+
+    #[test]
+    fn keeps_a_well_formed_result() {
+        assert_eq!(normalize_output(&[0, 255, 255, 255, 255]), [0, 255, 255, 255, 255]);
+    }
+
+    #[test]
+    fn treats_malformed_output_as_rejected() {
+        for output in [
+            &[][..],
+            &[0, 0, 0][..],
+            &[0; 6][..],
+            &[2, 0, 0, 0, 0][..],
+            &[1, 1, 0, 0, 0][..],
+        ] {
+            assert_eq!(normalize_output(output), REJECTED, "{output:?}");
+        }
+    }
 }
