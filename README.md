@@ -1,27 +1,55 @@
-# harness
+# LawBounties (built on harness)
 
-An agent harness for coding tasks: it gives a coding agent a task, lets it edit
-a copy of a repository, and judges the result with checks that do not depend on
-a model. If a check fails, the agent gets a small counterexample and tries again.
+LawBounties is our entry to the Dev3pack hackathon. It is a bounty system for
+code written by AI agents. A buyer locks SOL in a Solana escrow together with
+the laws the code must obey. An author (usually an agent) submits code and a
+proof that the code obeys those laws. A verifier checks the proof and signs a
+receipt. The Solana program checks that receipt and pays the author. Nobody has
+to trust the author's word that the code works: the laws are fixed before the
+work starts, and the payout depends on a check anyone can replay.
 
-**Status: under construction.** Phases 0 to 6 of 9 are merged: the five gates,
-the Docker sandbox, three tasks, the trial loop and both backends (native loop
-and opencode) run today. The eval runner and the report (phases 7 and 8) are
-not started. Progress: [docs/phases/STATUS.md](docs/phases/STATUS.md).
+Underneath is `harness`, a Python tool that gives a coding agent a task and
+judges the result with deterministic checks instead of a model's opinion.
 
-We are also entering this project in the Dev3pack hackathon with a proof of
-concept on Solana; see [Dev3pack](#dev3pack) below.
+## How it works
 
-## The idea
+1. The buyer writes the laws (`SPEC.bend`, `LAWS.bend`) and a bounty policy.
+   The policy fixes the network, program, bounty ID, laws, checker and the
+   verifier's Ed25519 public key.
+2. The buyer opens the bounty on Solana with the policy digest, the laws and
+   checker digests, the verifier key and a deadline slot. The SOL sits in the
+   escrow account.
+3. The author writes `CANDIDATE.bend` (the code) and `PROOF.bend` (one proof
+   per law), signs the digests of both, and submits on Solana.
+4. The verifier runs `bend PROOF.bend --verdict` on the exact files. Only if
+   the checker accepts does it sign a receipt. The receipt is bound to the
+   program, funder, bounty, policy, author, laws, checker, candidate, proof and
+   deadline.
+5. A relayer sends the receipt to the program through Solana's native Ed25519
+   instruction. The program rebuilds the signed message from its own accounts,
+   so a receipt for another author or another proof is rejected.
+6. `finalize_and_pay` pays the recorded author once. If no receipt is accepted
+   before the deadline, only the funder can take a refund, once.
 
-Code written by a model often passes the example tests and still breaks on
-inputs nobody listed. This project measures how often, by adding two checks
-after the tests:
+```
+buyer: laws + policy + SOL ──► escrow (Solana)
+author: code + proof ──► verifier (Bend checker) ──► signed receipt
+relayer: receipt ──► escrow checks Ed25519 signature ──► pays author
+                     (no receipt by deadline ──► refund to buyer)
+```
 
-- **Property-based tests** ([Hypothesis](https://hypothesis.readthedocs.io)):
-  a rule that must hold for every input, tried on many generated inputs.
-- **Fuzzing** ([Atheris](https://github.com/google/atheris)): generated inputs
-  guided by which lines of code they reach, to find crashes.
+The worked example is a speed limiter for a robot: `limit_speed`, written in
+Bend 2, with proofs of 11 laws (stay within the speed limit, change by at most
+one step, never move away from the target, pick the closest allowed value,
+reject invalid input). Wrong candidates in `cases/` are included and must fail.
+
+### The harness underneath
+
+For ordinary Python tasks, `harness` runs an agent (a native Python loop or
+[opencode](https://opencode.ai)) on a copy of a repository and then runs five
+gates in order, stopping at the first failure: protected files untouched,
+hidden tests, type check, Hypothesis properties, coverage-guided fuzzing. A
+failed gate sends the agent a small counterexample and it tries again.
 
 ```
 task ──► agent (native loop | opencode) ──► edited workspace ──► gates ──► verdict
@@ -29,59 +57,72 @@ task ──► agent (native loop | opencode) ──► edited workspace ──�
              └──────── counterexample, up to N rounds ◄────────────┘
 ```
 
-The checks ("gates") run in this order and stop at the first failure:
-protected files untouched, hidden tests, type check, properties, fuzzing.
-
-Two agents solve the same tasks under the same gates: a small loop written in
-Python against a chat-completions API, and [opencode](https://opencode.ai). The
-report compares them.
-
-## Layout
+## What is in the repo
 
 | Path | Contents |
 |---|---|
-| [AGENTS.md](AGENTS.md) | Rules for any coding agent that works on this repository |
-| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Design: gates, tasks, the trial loop, backends |
-| [docs/phases/](docs/phases/README.md) | The nine build phases, each with a spec, acceptance checks and a prompt |
-| [docs/CI.md](docs/CI.md) | What CI checks and the rules of the `main` branch |
-| [src/harness/contracts.py](src/harness/contracts.py) | The types every phase builds against |
-| [tasks/](tasks/) | The coding tasks the agents solve |
-| [poc/dev3pack/](poc/dev3pack/plan/BRIEF.md) | The Dev3pack hackathon proof of concept (see below) |
+| [poc/dev3pack/proof/speed-limiter/](poc/dev3pack/proof/speed-limiter/README.md) | The speed limiter in Bend 2: spec, laws, candidate, proof, failing cases, `check.sh` |
+| [poc/dev3pack/bend_verifier/](poc/dev3pack/bend_verifier/README.md) | Verifier in Node.js: signed submissions, checker run, receipt signing and replay (`verify.mjs`, `protocol.mjs`, `checker.mjs`, `demo.mjs`) |
+| [poc/dev3pack/bend_verifier/escrow/](poc/dev3pack/bend_verifier/escrow) | Solana escrow that verifies author-bound Ed25519 receipts, with LiteSVM tests |
+| [poc/dev3pack/program/](poc/dev3pack/program/README.md) | Earlier Solana program `harness_attest` (Anchor): policy, attestation, approvals and bounty for harness gate results, plus a TypeScript client |
+| [poc/dev3pack/plan/BRIEF.md](poc/dev3pack/plan/BRIEF.md) | Redesign brief and plan |
+| [poc/dev3pack/deck/](poc/dev3pack/deck), [pitch/](poc/dev3pack/pitch), [prototype/](poc/dev3pack/prototype) | Pitch deck and static HTML pages for the presentation |
+| [src/harness/](src/harness) | The harness: gates (`gates/pipeline.py`), backends, trial loop, CLI |
+| [tasks/](tasks) | Harness tasks (`01-truncate-utf8`, `02-rle-codec`, `03-query-string`) |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Design of the harness |
+| [docs/phases/](docs/phases/README.md) | Build phases and their status |
 
-## Dev3pack
+## How to run the tests
 
-A program on Solana can't run the gates, so today it has to trust whoever
-reports the result. The proof of concept in `poc/dev3pack/` explores how to pay
-for code without that trust:
-
-| Path | Contents |
-|---|---|
-| [program/](poc/dev3pack/program/README.md) | `harness_attest`, an Anchor program that records gate results and pays a bounty from escrow, tested in LiteSVM, plus a TypeScript client. Not deployed yet |
-| [snapshot/](poc/dev3pack/snapshot/README.md) | One digest for the exact candidate tree |
-| [review/](poc/dev3pack/review/README.md) | A Rust tool that rebuilds the diff, applies fixed rules and writes evidence |
-| [robotics/](poc/dev3pack/robotics/README.md) | `speed-limiter`, a robot control task with a planted bug that only a property catches |
-| [plan/](poc/dev3pack/plan/BRIEF.md) | The redesign brief (in Spanish): pay unless someone proves the code fails, with a dispute window |
-| `deck/`, `pitch/`, `prototype/` | Slides, pitch page and visual prototype |
-
-The redesign is a proposal; the brief says what exists and what doesn't.
-Coordination and ownership for this work are in [AGENTS.md](AGENTS.md) and
-[issue #13](https://github.com/alenware/harness/issues/13).
-
-## Development
-
-Needs [uv](https://docs.astral.sh/uv/). Docker is needed from phase 2 on.
+Harness (needs [uv](https://docs.astral.sh/uv/); Docker for the docker-marked tests):
 
 ```bash
 uv sync
-uv run ruff check .
-uv run ruff format --check .
-uv run mypy
-uv run pytest
+uv run pytest -m "not docker"
 ```
 
-## How it is built
+Bend proof of the speed limiter (needs Bend 2.0.40 and Lean 4.34.0 on PATH;
+Linux, macOS or WSL):
 
-Each phase is one pull request and can be built by a different model. A spec
-fixes what to build and how to prove it works, a second model reviews the
-result, and CI applies the same checks to all of them. See
-[docs/phases/README.md](docs/phases/README.md).
+```bash
+bash poc/dev3pack/proof/speed-limiter/check.sh
+```
+
+Verifier and escrow (Node.js; Agave 3.1.10 and platform-tools v1.52 for the
+escrow), from `poc/dev3pack/bend_verifier/`:
+
+```bash
+node --test checker.test.mjs protocol.test.mjs
+cd escrow
+cargo build-sbf --manifest-path Cargo.toml --tools-version v1.52 --sbf-out-dir target/deploy -- --locked
+cargo test --locked --test payout -- --nocapture
+```
+
+The `harness_attest` program builds and tests in Docker; the commands are in
+[poc/dev3pack/program/README.md](poc/dev3pack/program/README.md).
+
+## Status and limits
+
+- Nothing is deployed to devnet. Both Solana programs run only in local
+  LiteSVM tests. The program ID in `harness_attest` is a placeholder.
+- The pieces are not wired together end to end. `demo.mjs` runs Bend, signs a
+  receipt and drives the escrow's LiteSVM test on one machine, but it uses
+  ephemeral test keys and no sandbox, so it is for trusted local fixtures only.
+- The harness gates do not feed the Bend escrow. The two use different checks
+  (Python gates versus a Bend proof).
+- The web pages in `poc/dev3pack/prototype/` and `pitch/` are static. They do
+  not connect to Solana or the verifier, so they show no live results. The
+  front end in the submission screenshots is a prototype of this kind.
+- The verifier's sandbox for untrusted submissions (Bubblewrap) is Linux only.
+- The shared interface between the off-chain and on-chain parts is still under
+  discussion after PR #22 reverted PR #16.
+- Harness phases 0 to 6 are merged; phases 7 (eval and report) and 8 (ten
+  tasks and pilot) have not started. See
+  [docs/phases/STATUS.md](docs/phases/STATUS.md).
+
+## Docs
+
+- [Verifier and receipt format](poc/dev3pack/bend_verifier/README.md)
+- [Speed limiter proof](poc/dev3pack/proof/speed-limiter/README.md)
+- [harness_attest program](poc/dev3pack/program/README.md)
+- [Harness architecture](docs/ARCHITECTURE.md), [CI](docs/CI.md), [rules for contributors](AGENTS.md)
