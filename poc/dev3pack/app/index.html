@@ -1465,7 +1465,9 @@ function renderWalletDialog() {
   }
   document.getElementById("dlg-body").innerHTML = html +
     '<p role="status" class="sub">' + esc(walletStatus) + '</p>' +
-    '<p class="state-note no">Bounties, proofs and payouts on this page still use demo data.</p>';
+    (/^#\/devnet(?:[/?]|$)/.test(location.hash)
+      ? '<p class="state-note no">Use a wallet account with Solana devnet signing enabled.</p>'
+      : '<p class="state-note no">Bounties, proofs and payouts on this page still use demo data.</p>');
 }
 
 function updateWalletAccount(accounts) {
@@ -1588,7 +1590,7 @@ function route(force) {
     window.lawbountyDevnetReady.then(({render}) => {
       if (location.hash !== routeHash) return;
       render(main, () => walletAccount && activeWallet ? {wallet:activeWallet, account:walletAccount} : null,
-        () => walletButton.click(), parts[1]);
+        () => walletButton.click(), parts[1], query);
     }).catch(() => {
       if (location.hash === routeHash) main.textContent = "The devnet escrow could not be loaded. Reload and try again.";
     });

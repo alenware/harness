@@ -80,9 +80,13 @@ window.lawbountyDevnetReady = (async () => {
       </div></div>
     </section>`;
 
-  function render(main, walletSession, connect, initialAddress) {
+  function render(main, walletSession, connect, initialAddress, query) {
     main.innerHTML = formMarkup;
     const find = (selector) => main.querySelector(selector);
+    const params = new URLSearchParams(query);
+    const demo = params.get("demo");
+    const settlement = params.get("settle");
+    const form = (name) => find(`[data-live-form="${name}"]`);
     const entry = find('[name="bounty"]');
     const submissionEntry = find('[name="submission"]');
     const statusLine = find("[data-live-status]");
@@ -119,7 +123,7 @@ window.lawbountyDevnetReady = (async () => {
       status("Confirmed on devnet.", signature);
     }
     function shareAddress(value) {
-      history.replaceState(null, "", "#/devnet/" + value);
+      history.replaceState(null, "", "#/devnet/" + value + (demo ? "?demo=" + encodeURIComponent(demo) : ""));
     }
     async function open(form) {
       const session = user();
@@ -145,14 +149,18 @@ window.lawbountyDevnetReady = (async () => {
       await showBounty();
       download("bounty-policy.json", policy);
     }
-    async function submit(form) {
+    async function submit(form, demoProof) {
       const session = user();
       const bounty = await showBounty();
       if (bounty.state !== "Open") throw new Error("This bounty is no longer accepting submissions.");
       const selected = new FormData(form);
       const author = session.account.address;
-      const record = {author, candidate_digest: await api.hash(await rawFile(selected.get("candidate"), 131072)),
-        proof_digest: await api.hash(await rawFile(selected.get("proof"), 131072))};
+      const record = {author, candidate_digest: await api.hash(demoProof?.candidate ?? await rawFile(selected.get("candidate"), 131072)),
+        proof_digest: await api.hash(demoProof?.proof ?? await rawFile(selected.get("proof"), 131072))};
+      if (demoProof && (record.candidate_digest !== "cd28d4f3a29529cfca1e142b05f3931508fb0bffd334df802b34908b58c53e2b" ||
+          record.proof_digest !== "181f12b1c9ba6d558f784f5416ad707964c7b3db9ccc287357eae8387948ed7c")) {
+        throw new Error("The bundled Bend proof does not match the agreed example.");
+      }
       const feature = session.wallet.features["solana:signMessage"];
       if (!feature?.signMessage || !session.account.chains.includes("solana:devnet")) {
         throw new Error("Connect a devnet wallet that can sign messages for the public submission manifest.");
@@ -229,7 +237,59 @@ window.lawbountyDevnetReady = (async () => {
     }));
     find('[data-live="pay"]').addEventListener("click", () => run(() => settle(false)));
     find('[data-live="refund"]').addEventListener("click", () => run(() => settle(true)));
-    if (initialAddress) { entry.value = initialAddress; run(showBounty); }
+    if (initialAddress) entry.value = initialAddress;
+    if (demo || settlement) {
+      find('[data-live="refund"]').parentElement.parentElement.hidden = true;
+      for (const name of ["open", "submit", "record"]) form(name).hidden = true;
+      const card = document.createElement("div");
+      card.className = "card";
+      card.innerHTML = '<div class="card-b"><h2>Bend 2-of-2 demo</h2><p></p><button type="button" class="btn btn-pink"></button></div>';
+      form("open").before(card);
+      const button = card.querySelector("button");
+      const description = card.querySelector("p");
+      if (settlement) {
+        description.textContent = "Register both verified receipts and pay the author in one devnet transaction.";
+        button.textContent = "Verify receipts and pay the author";
+        button.addEventListener("click", () => run(async () => {
+          if (settlement.length > 12000) throw new Error("The receipt link is too large.");
+          const session = user();
+          const data = JSON.parse(atob(settlement));
+          submissionEntry.value = data.submission;
+          const {submission, entry} = await selectedSubmission();
+          const bounty = await showBounty();
+          if (bounty.state === "Paid") { button.disabled = true; status("The author has already been paid."); return; }
+          if (bounty.state !== "Open") throw new Error("This bounty cannot accept the guided payout.");
+          const native = await api.receiptInstruction(bounty, entry, data.receipts);
+          await send(session, [native, api.ix("record_verification", {bounty:address(), submission}),
+            api.ix("finalize_and_pay", {bounty:address(), submission, author:entry.author})]);
+          await showBounty();
+          button.disabled = true;
+        }));
+      } else {
+        const verifiers = demo.split(",").map((value) => api.key(value).toBase58());
+        if (verifiers.length !== 2 || verifiers[0] === verifiers[1]) throw new Error("Invalid demo verifiers.");
+        find('[name="verifierA"]').value = verifiers[0];
+        find('[name="verifierB"]').value = verifiers[1];
+        function updateStep() {
+          description.textContent = entry.value
+            ? "Submit the bundled speed-limiter proof. Your wallet first signs its manifest, then the devnet transaction."
+            : "Fund the speed-limiter bounty with 0.02 devnet SOL. Two verifier public keys are already loaded.";
+          button.textContent = entry.value ? "Submit the Bend proof" : "Fund bounty with 0.02 devnet SOL";
+        }
+        updateStep();
+        button.addEventListener("click", () => run(async () => {
+          if (!entry.value) { await open(form("open")); updateStep(); return; }
+          user();
+          const response = await fetch("./demo-proof.json");
+          if (!response.ok) throw new Error("The bundled Bend example is unavailable.");
+          const bytes = (value) => Uint8Array.from(atob(value), (character) => character.charCodeAt(0));
+          const bundle = await response.json();
+          await submit(form("submit"), {candidate:bytes(bundle.candidate), proof:bytes(bundle.proof)});
+          button.disabled = true;
+        }));
+      }
+    }
+    if (initialAddress) run(showBounty);
   }
   return {render};
 })();
