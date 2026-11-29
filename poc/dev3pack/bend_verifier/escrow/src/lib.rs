@@ -10,9 +10,12 @@ declare_id!("J4yy55LisaE1tdVpVib57K43cr7mHzb95KBkgk4izt8N");
 pub const ED25519_PROGRAM_ID: Pubkey =
     Pubkey::from_str_const("Ed25519SigVerify111111111111111111111111111");
 pub const RECEIPT_DOMAIN: &[u8] = b"dev3pack/bend-receipt/v2";
-const PUBLIC_KEY_OFFSET: usize = 16;
+const THRESHOLD: u8 = 2;
+const OFFSETS_SIZE: usize = 14;
+const PUBLIC_KEY_OFFSET: usize = 2 + OFFSETS_SIZE * THRESHOLD as usize;
 const SIGNATURE_OFFSET: usize = PUBLIC_KEY_OFFSET + 32;
-const MESSAGE_OFFSET: usize = SIGNATURE_OFFSET + 64;
+const SIGNER_SIZE: usize = 32 + 64;
+const MESSAGE_OFFSET: usize = PUBLIC_KEY_OFFSET + SIGNER_SIZE * THRESHOLD as usize;
 
 #[program]
 pub mod speed_limiter_escrow {
@@ -24,11 +27,16 @@ pub mod speed_limiter_escrow {
         policy_digest: [u8; 32],
         law_digest: [u8; 32],
         checker_digest: [u8; 32],
-        verifier: Pubkey,
+        verifiers: [Pubkey; 2],
+        threshold: u8,
         deadline_slot: u64,
         amount: u64,
     ) -> Result<()> {
         require!(amount > 0, EscrowError::EmptyBounty);
+        require!(
+            threshold == THRESHOLD && verifiers[0] != verifiers[1],
+            EscrowError::InvalidVerifierPolicy
+        );
         require!(
             deadline_slot > Clock::get()?.slot,
             EscrowError::BountyExpired
@@ -46,7 +54,8 @@ pub mod speed_limiter_escrow {
         ctx.accounts.bounty.set_inner(Bounty {
             bounty_id,
             funder: ctx.accounts.funder.key(),
-            verifier,
+            verifiers,
+            threshold,
             policy_digest,
             law_digest,
             checker_digest,
@@ -92,7 +101,7 @@ pub mod speed_limiter_escrow {
         };
         check_signed_receipt(
             &ctx.accounts.instructions.to_account_info(),
-            &bounty.verifier,
+            &bounty.verifiers,
             &receipt.signing_bytes()?,
         )?;
         submission.verified = true;
@@ -131,7 +140,7 @@ pub mod speed_limiter_escrow {
 
 fn check_signed_receipt(
     instructions_account: &AccountInfo<'_>,
-    verifier: &Pubkey,
+    verifiers: &[Pubkey; 2],
     message: &[u8],
 ) -> Result<()> {
     let current = load_current_index_checked(instructions_account)?;
@@ -144,27 +153,37 @@ fn check_signed_receipt(
         EscrowError::MissingEd25519Instruction
     );
 
-    // Require one signature with canonical, same-instruction offsets.
-    let expected = [
-        SIGNATURE_OFFSET as u16,
-        u16::MAX,
-        PUBLIC_KEY_OFFSET as u16,
-        u16::MAX,
-        MESSAGE_OFFSET as u16,
-        message.len() as u16,
-        u16::MAX,
-    ];
     require!(
-        ix.data.len() == MESSAGE_OFFSET + message.len()
-            && ix.data[..2] == [1, 0]
-            && ix.data[2..PUBLIC_KEY_OFFSET]
+        ix.data.len() == MESSAGE_OFFSET + message.len() && ix.data[..2] == [THRESHOLD, 0],
+        EscrowError::InvalidEd25519Instruction
+    );
+    for index in 0..usize::from(THRESHOLD) {
+        let key_displacement = SIGNER_SIZE * index;
+        let expected = [
+            (SIGNATURE_OFFSET + key_displacement) as u16,
+            u16::MAX,
+            (PUBLIC_KEY_OFFSET + key_displacement) as u16,
+            u16::MAX,
+            MESSAGE_OFFSET as u16,
+            message.len() as u16,
+            u16::MAX,
+        ];
+        let offset = 2 + index * OFFSETS_SIZE;
+        require!(
+            ix.data[offset..offset + OFFSETS_SIZE]
                 .chunks_exact(2)
                 .zip(expected)
                 .all(|(bytes, value)| bytes == value.to_le_bytes()),
-        EscrowError::InvalidEd25519Instruction
-    );
+            EscrowError::InvalidEd25519Instruction
+        );
+    }
+    let first = &ix.data[PUBLIC_KEY_OFFSET..SIGNATURE_OFFSET];
+    let second = &ix.data[PUBLIC_KEY_OFFSET + SIGNER_SIZE..SIGNATURE_OFFSET + SIGNER_SIZE];
+    require!(first != second, EscrowError::DuplicateVerifier);
     require!(
-        ix.data[PUBLIC_KEY_OFFSET..SIGNATURE_OFFSET] == *verifier.as_ref(),
+        verifiers
+            .iter()
+            .all(|key| key.as_ref() == first || key.as_ref() == second),
         EscrowError::WrongVerifier
     );
     require!(
@@ -252,7 +271,8 @@ pub enum BountyState {
 pub struct Bounty {
     pub bounty_id: [u8; 32],
     pub funder: Pubkey,
-    pub verifier: Pubkey,
+    pub verifiers: [Pubkey; 2],
+    pub threshold: u8,
     pub policy_digest: [u8; 32],
     pub law_digest: [u8; 32],
     pub checker_digest: [u8; 32],
@@ -309,7 +329,7 @@ impl ReceiptMessage {
 pub enum EscrowError {
     #[msg("The bounty amount must be positive")]
     EmptyBounty,
-    #[msg("The Ed25519 key differs from the verifier assigned to this bounty")]
+    #[msg("An Ed25519 key is outside the bounty's verifier policy")]
     WrongVerifier,
     #[msg("The receipt does not bind this exact bounty, author, candidate, proof and policy")]
     ReceiptMismatch,
@@ -319,7 +339,7 @@ pub enum EscrowError {
     AlreadyPaid,
     #[msg("The preceding instruction must verify the receipt with Solana Ed25519")]
     MissingEd25519Instruction,
-    #[msg("The Ed25519 instruction must verify one signature with same-instruction offsets")]
+    #[msg("The Ed25519 instruction must verify two signatures over the same receipt")]
     InvalidEd25519Instruction,
     #[msg("The bounty is no longer accepting submissions")]
     BountyClosed,
@@ -327,4 +347,8 @@ pub enum EscrowError {
     BountyExpired,
     #[msg("The bounty deadline has not been reached")]
     RefundTooEarly,
+    #[msg("The bounty requires two distinct verifier keys and a threshold of two")]
+    InvalidVerifierPolicy,
+    #[msg("A verifier key can only be counted once")]
+    DuplicateVerifier,
 }
