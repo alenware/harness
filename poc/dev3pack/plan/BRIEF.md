@@ -75,7 +75,7 @@ Límites que decimos tal cual:
 
 | Pieza | Qué es | Dónde |
 |---|---|---|
-| Contrato | Formato de las cuentas, interfaz que expone un candidato, formato de las reglas y codificación del contraejemplo. Solo definiciones | [CONTRACT.md](CONTRACT.md) |
+| Contrato | Formato de las cuentas, interfaz que expone un candidato, formato de las reglas y codificación del contraejemplo. Solo definiciones | `poc/dev3pack/plan/` |
 | Medición | Cuánto cómputo gasta una disputa mínima en LiteSVM | `poc/dev3pack/program/` |
 | Escrow con fianza | Reglas fijadas en el bounty, candidato firmado por el autor, veredicto con fianza, ventana y pago | `poc/dev3pack/program/` |
 | Prueba de fallo | La propiedad de `speed-limiter` en Rust, los dos candidatos como programas y la instrucción de disputa | `poc/dev3pack/program/` |
