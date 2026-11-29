@@ -470,6 +470,7 @@ footer.foot b{color:var(--ink);font-weight:800;letter-spacing:-.02em}
       <a href="#/bounties" data-nav="bounties">Bounties</a>
       <a href="#/disputes" data-nav="disputes">Disputes</a>
       <a href="#/leaderboard" data-nav="leaderboard">Leaderboard</a>
+      <a href="#/devnet" data-nav="devnet">Devnet</a>
     </nav>
     <div class="top-right">
       <span class="chip-devnet" title="Demo only. Nothing on this page talks to devnet."><i aria-hidden="true"></i>devnet · demo</span>
@@ -513,6 +514,9 @@ footer.foot b{color:var(--ink);font-weight:800;letter-spacing:-.02em}
   </div>
 </dialog>
 
+<script src="./solana-web3-1.98.4.iife.js"></script>
+<script src="./escrow.js"></script>
+<script src="./devnet.js"></script>
 <script>
 "use strict";
 (function () {
@@ -1433,7 +1437,7 @@ const walletButton = document.querySelector("[data-wallet]");
 const solanaWallets = new Set();
 const devnetRpc = "https://api.devnet.solana.com";
 let activeWallet = null, stopWalletEvents = null;
-let walletAddress = "", walletBalance = "", walletStatus = "";
+let walletAddress = "", walletBalance = "", walletStatus = "", walletAccount = null;
 let walletBusy = false, balanceRequest = 0;
 
 const supportsSolana = (chains) => Array.isArray(chains) &&
@@ -1466,6 +1470,7 @@ function renderWalletDialog() {
 function updateWalletAccount(accounts) {
   const account = Array.isArray(accounts) && accounts.find(
     (item) => supportsSolana(item?.chains) && isSolanaAddress(item?.address));
+  walletAccount = account || null;
   walletAddress = account ? account.address : "";
   refreshWalletBalance();
 }
@@ -1576,6 +1581,24 @@ function route(force) {
   const main = document.getElementById("main");
   const key = parts.join("/");
   let html, title, nav;
+  if (page === "devnet") {
+    main.textContent = "Loading the devnet escrow…";
+    const routeHash = location.hash;
+    window.lawbountyDevnetReady.then(({render}) => {
+      if (location.hash !== routeHash) return;
+      render(main, () => walletAccount && activeWallet ? {wallet:activeWallet, account:walletAccount} : null,
+        () => walletButton.click(), parts[1]);
+    }).catch(() => {
+      if (location.hash === routeHash) main.textContent = "The devnet escrow could not be loaded. Reload and try again.";
+    });
+    document.title = "Devnet · LawBounty";
+    document.querySelectorAll("[data-nav]").forEach((link) => {
+      if (link.dataset.nav === "devnet") link.setAttribute("aria-current", "page");
+      else link.removeAttribute("aria-current");
+    });
+    currentRoute = key;
+    return;
+  }
   if (page === "bounty") { html = viewBounty(parts[1]); const b = BY_ID[parts[1]]; title = b ? "#" + b.id + " " + b.title : "Bounty not found"; nav = "bounties"; }
   else if (page === "disputes") { html = viewDisputes(parts[1]); title = "Disputes"; nav = "disputes"; }
   else if (page === "leaderboard") { html = viewLeaderboard(parts[1]); title = "Leaderboard"; nav = "leaderboard"; }
